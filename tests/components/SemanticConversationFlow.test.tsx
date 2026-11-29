@@ -1,0 +1,101 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { App } from '../../src/app/App';
+
+function mockSpeech() {
+  const recs: any[] = [], prompts: string[] = [];
+  class Recognition {
+    lang = ''; continuous = false; interimResults = true; maxAlternatives = 1;
+    onstart: any; onresult: any; onerror: any; onend: any;
+    results: any[] = [];
+    constructor() { recs.push(this); }
+    start() { this.onstart?.(); }
+    stop() { this.onend?.(); }
+    abort() {}
+  }
+  vi.stubGlobal('SpeechRecognition', Recognition);
+  vi.stubGlobal('SpeechSynthesisUtterance', class { lang=''; voice:any; rate=1; onend:any; onerror:any; constructor(public text:string){} });
+  vi.stubGlobal('speechSynthesis', { getVoices:()=>[{lang:'en-IN',name:'English India'}], speak:(u:any)=>{prompts.push(u.text);u.onend?.();},cancel:vi.fn() });
+  const speak = (text:string) => {
+    const rec = recs.at(-1);
+    if (!rec?.onresult) throw Error('microphone not listening');
+    rec.results.push({isFinal:true,0:{transcript:text}});
+    act(()=>rec.onresult({resultIndex:rec.results.length-1,results:rec.results}));
+  };
+  return { recs,prompts,speak };
+}
+afterEach(()=>{cleanup();vi.unstubAllGlobals();});
+const fact=(value:string,quote:string)=>({value,quote});
+const lines=[
+  'Arun bhai, two thousand should be enough for my seeds.',
+  'All right Ravi, take it now.',
+  'I can give it back in six months, with two hundred more.',
+  'That works for me.'
+];
+const first={ lender:fact('Arun','Arun bhai'),borrower:fact('Ravi','Ravi'),principalRupees:fact('2000','two thousand'),extraRupees:fact('200','two hundred'),months:fact('6','six months') };
+const ok=(data:unknown)=>({ok:true,json:async()=>data});
+describe('Model mode: ordinary conversation rather than financial form',()=>{
+  it('waits until both consent and the discussion is finished, asks only the missing receipt, then signs and independently verifies',async()=>{
+    const speech=mockSpeech();
+    const requests:any[]=[];
+    vi.stubGlobal('fetch',vi.fn(async(url:string,init?:any)=>{
+      if(url==='/api/status')return ok({mode:'remote'});
+      if(url==='/api/interpret'){
+        const body=JSON.parse(init.body);requests.push(body);
+        return ok(requests.length===1?first:{...first,receipt:fact('received_in_full','Yes, all of it.')});
+      }
+      throw Error('unexpected request '+url);
+    }));
+    render(<App/>);
+    fireEvent.click(screen.getByRole('button',{name:'Start a conversation'}));
+    await screen.findByText('Conversation AI · online');
+    expect(speech.prompts.at(-1)).toContain('external AI service');
+    fireEvent.click(screen.getByText('Borrower agrees'));
+    expect(requests).toHaveLength(0);expect(speech.recs).toHaveLength(0);
+    fireEvent.click(screen.getByText('Lender agrees'));
+    expect(speech.recs.at(-1).continuous).toBe(true);
+    for(const line of lines)speech.speak(line);
+    expect(requests).toHaveLength(0);
+    fireEvent.click(screen.getByText('Done talking →'));
+    await waitFor(()=>expect(speech.prompts.at(-1)).toContain('received the money'));
+    expect(requests[0].turns).toEqual(lines.map(text=>({text})));
+    speech.speak('Yes, all of it.');
+    await screen.findByText('Yes, correct →');
+    expect(requests[1].turns.at(-1)).toMatchObject({text:'Yes, all of it.',question:expect.stringContaining('received the money')});
+    expect(speech.prompts.at(-1)).toContain('two thousand two hundred');
+    speech.speak('yes');
+    fireEvent.click(screen.getByText('I am Ravi'));
+    speech.speak('I will return 2200 rupees');
+    expect(speech.prompts.at(-1)).toContain('do you agree');
+    speech.speak('yes');
+    fireEvent.click(screen.getByText('I am Arun'));
+    speech.speak('yes');
+    await screen.findByText('Your agreement record is sealed');
+    expect(screen.getByText('borrower (voice) · lender (voice)')).toBeDefined();
+    expect(screen.getAllByText('₹2,200').length).toBeGreaterThan(0);
+    expect(screen.getByText('Answered correctly.')).toBeDefined();
+    fireEvent.click(screen.getByText('Verify this file'));
+    expect(await screen.findByText(/Integrity verified/)).toBeDefined();
+    expect(requests).toHaveLength(2);
+  });
+  it('retains discussion across a model outage and never advances silently to a signed agreement',async()=>{
+    const speech=mockSpeech();const requests:any[]=[];
+    vi.stubGlobal('fetch',vi.fn(async(url:string,init?:any)=>{
+      if(url==='/api/status')return ok({mode:'local'});
+      if(url==='/api/interpret'){requests.push(JSON.parse(init.body));return requests.length===1?{ok:false}:ok(first);}
+      throw Error('unexpected request');
+    }));
+    render(<App/>);
+    fireEvent.click(screen.getByRole('button',{name:'Start a conversation'}));
+    await screen.findByText('Conversation AI · local model');
+    fireEvent.click(screen.getByText('Borrower agrees'));fireEvent.click(screen.getByText('Lender agrees'));
+    for(const line of lines)speech.speak(line);
+    fireEvent.click(screen.getByText('Done talking →'));
+    await screen.findByText('Try again');
+    expect(screen.queryByText('Yes, correct →')).toBeNull();
+    expect(screen.queryByText('Your agreement record is sealed')).toBeNull();
+    fireEvent.click(screen.getByText('Try again'));
+    await waitFor(()=>expect(speech.prompts.at(-1)).toContain('received the money'));
+    expect(requests[1]).toEqual(requests[0]);
+  });
+});
