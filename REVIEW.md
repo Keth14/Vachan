@@ -724,3 +724,8 @@ Claude independently reproduced all 317 passing tests on commit `858c92de0c7e39d
 - **Gates 1–13 & 16:** **PASS** (verified on fresh clone `389d7bb` via Docker, Vitest, and headless Chrome CDP).
 - **Gate 14 (Demo video):** **PENDING** (founder submission artifact).
 - **Gate 15 (Pitch deck):** **PENDING** (founder submission artifact).
+
+
+## Repository housekeeping
+
+Superseded screenshots from the portal and Pass 1–5 development stages were removed from the current tree to keep the repository focused. The original files and their provenance remain accessible in the [archived pre-cleanup snapshot](https://github.com/Keth14/Vachan/tree/53cb8daa7c49cb3fda39dfdaf834cdf318427c36/screenshots). Prior verification entries refer to their historical commits, not a newly tested release. The unused PlaceholderScreen component was also removed.

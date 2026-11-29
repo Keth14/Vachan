@@ -10,11 +10,15 @@ Vachan (वचन) is a voice-first application designed for the *India Runs on 
 
 ### Docker (One-Command Startup)
 
-Vachan runs as a self-contained container with zero external configuration or backend requirements:
+Vachan runs as a self-contained container with no required environment variables or backend. Install Git and Docker Desktop (or Docker Engine with Compose), then clone and start:
 
 ```bash
-docker compose up --build
+git clone https://github.com/Keth14/Vachan.git
+cd Vachan
+docker compose up --build -d
 ```
+
+If you already have a local checkout, run `git pull --ff-only origin main` and `docker compose up --build -d` from that directory.
 
 Open your browser to:
 
@@ -22,7 +26,11 @@ Open your browser to:
 http://localhost:3000
 ```
 
-*Note: No environment variables or `.env` files are required. The application starts immediately on port 3000.*
+*No environment variables or `.env` files are required. Open Google Chrome for the voice experience; grant microphone permission when asked. Browser speech services may require internet connectivity. Use `docker compose down` to stop the container.*
+
+**Try the application:** choose **Start a conversation** for the primary voice experience, or open `http://localhost:3000/?demo=1` for a simulated conversation. In the voice flow, both participants provide consent, speak naturally, and select **Done talking** when finished. Vachan asks for missing information, reads the proposed agreement, and obtains separate confirmations. Physical microphone recognition and unrestricted conversation understanding are not guaranteed.
+
+Historical development screenshots are archived in [the pre-cleanup Git snapshot](https://github.com/Keth14/Vachan/tree/53cb8daa7c49cb3fda39dfdaf834cdf318427c36/screenshots). The remaining screenshots show the conversation-first UI during its development, not a new physical-device validation.
 
 ---
 
@@ -142,8 +150,8 @@ In compliance with SPEC Section 24, Vachan states its limitations transparently:
 
 Vachan v0.1 has been built with transparent AI collaboration:
 
-- **Antigravity (Google DeepMind):** Lead developer and exclusive codebase author — implementation, integration, testing, and debugging.
-- **ChatGPT (OpenAI):** Project coordinator, product architect, creative director, and independent architecture reviewer.
+- **Antigravity (Google DeepMind):** Initial lead developer — implementation, integration, testing, and debugging.
+- **ChatGPT (OpenAI):** Project coordinator, product architect, creative director, architecture reviewer, and developer of the fixed-repayment and voice-confirmation corrections.
 - **Claude (Anthropic):** Independent technical, mathematical, and cryptographic reviewer; author of test vectors and verification fixtures.
 - **Gemini (Google):** Multilingual Hindi evaluation, market research, and simulated judging.
 - **Saketh (Founder):** Final decision-making authority, vision, and competition submission ownership.
@@ -157,13 +165,13 @@ Bundled fonts (`Noto Sans`, `Noto Sans Devanagari`) are licensed under the SIL O
 
 ---
 
-## 9. Pass 4: Voice Recognition, Speech Synthesis, Draft Recovery & Simulated Demo Mode
+## 9. Voice, Draft Recovery & Simulated Demo Mode
 
 ### Voice Capabilities & Browser Requirements
 - **Speech Recognition (`SpeechRecognition` / `webkitSpeechRecognition`)** and **Speech Synthesis (`speechSynthesis`)** are integrated in [`src/engines/voice/`](./src/engines/voice/) (`capabilities.ts`, `voiceController.ts`).
 - **Secure-context gating:** Voice input requires HTTPS or `localhost`/`127.0.0.1` (`isSecureContext`) plus `SpeechRecognition`/`webkitSpeechRecognition`. On HTTP LAN IPs, unsupported browsers (e.g., Firefox/Safari without recognition), or denied microphone permissions, Vachan displays a clear fallback notice and routes seamlessly to typed input.
-- **Tap-to-speak & Turn-taking:** Recognition and synthesis are mutually exclusive (tapping the orb cancels active TTS before listening; starting TTS stops recognition).
-- **Editable Transcript Review:** Voice transcripts are never silently auto-submitted for financial terms or yes/no consent; users review what was heard and explicitly tap **Use this** (preserving `'voice'` provenance) or **Fix** (preserving `'typed'` provenance, combining to `'mixed'` if both are used).
+- **Conversation-first voice flow:** After explicit consent, the app listens during the conversation and gathers provisional terms across utterances. Recognition and synthesis are mutually exclusive. Participants can pause listening, finish talking, stop speech, or mute Vachan's voice. Missing or conflicting details require clarification; the final terms are reviewed and each participant confirms separately.
+- **Typed fallback:** The separate agreement workflow retains editable transcript review and manual controls when needed.
 
 ### Draft Persistence & Recovery (`vachan.draft.v1`)
 - Live-mode progress is persisted unencrypted in `localStorage` under `vachan.draft.v1` with a 24-hour TTL (`DRAFT_TTL_MS`), validated strictly by Zod (`DraftSchema`) in [`src/engines/draft/draft.ts`](./src/engines/draft/draft.ts).
@@ -182,7 +190,7 @@ Bundled fonts (`Noto Sans`, `Noto Sans Devanagari`) are licensed under the SIL O
 - **Part A Hardening:**
   - Centralized rate/period/method invariant normalization (`normalizeRateTermInvariants`) in `src/engines/conversation/reducer.ts` so resolving a `0%` → positive rate conflict clears incompatible `'none'` values and routes to `CLARIFY` instead of throwing `FinanceValidationError`.
   - Hardened `SEALING_SUCCEEDED` to independently run `verifyPackage()`, verify `mode`, `activeAgreementId`, `parties`, finalized `confirmations`, and `sealingAttempt`.
-  - Synchronized `reviewSnapshot.revision` on `RETURN_TO_REVIEW_FROM_REJECTED` and added a top-level recovery [`ErrorBoundary`](file:///C:/Users/vaans/Downloads/Vachan%20Prop/src/components/ErrorBoundary.tsx) that preserves downloaded files and never fabricates sealing status.
+  - Synchronized `reviewSnapshot.revision` on `RETURN_TO_REVIEW_FROM_REJECTED` and added a top-level recovery [`ErrorBoundary`](./src/components/ErrorBoundary.tsx) that preserves downloaded files and never fabricates sealing status.
 - **Visual Design & Dark Theme (SPEC 14 & 15):**
   - Removed development-stage badges from the public Home screen.
   - Added automatic `prefers-color-scheme: dark` theme in [`src/design-system/tokens.css`](./src/design-system/tokens.css) (`#121D17` canvas, `#1B2B23` surface, `#EDE9DD` ink, `#93D2B5` primary, decorative `#C38D54` accent).

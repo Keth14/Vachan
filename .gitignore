@@ -9,8 +9,7 @@ coverage/
 
 # Environment files (local only, never commit .env)
 .env
-.env.local
-.env.*.local
+.env.*
 !.env.example
 
 # Editor & OS files
