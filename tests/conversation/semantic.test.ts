@@ -94,3 +94,11 @@ describe('Receipt uses unambiguous question context',()=>{
     expect(decodeProposal({...raw,receipt:null},ambiguous).disbursementStatus).toBeUndefined();
   });
 });
+
+it('recognizes Hindi explicit receipt questions, and never invents a participant name',()=>{
+  const hi=[{text:'राम कृष्ण को दो हजार रुपये दे रहा है।'},{question:'क्या कृष्ण को पूरा पैसा मिल चुका है?',text:'हाँ, पूरा पैसा मिल गया।'}];
+  const proposal={lender:f('राम','राम'),borrower:f('कृष्ण','कृष्ण'),principalRupees:f('2000','दो हजार'),receipt:f('हाँ','हाँ')};
+  expect(decodeProposal(proposal,hi).disbursementStatus).toBe('received_in_full');
+  expect(decodeProposal({...proposal,lender:f('रवि','राम')},hi).parties.lenderName).toBeUndefined();
+  expect(decodeProposal({...proposal,receipt:null},[{...hi[0]},{question:'क्या कृष्ण को पूरा पैसा मिल चुका है या अभी नहीं?',text:'हाँ'}]).disbursementStatus).toBeUndefined();
+});

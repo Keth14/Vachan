@@ -67,9 +67,9 @@ describe('Voice-First Conversation Flow (Single-Screen Auto-Advancing Experience
         vi.advanceTimersByTime(10);
       });
 
-      // 2. Spoken privacy disclosure + 2 consent taps auto-start continuous listening (no 3rd tap!)
-      expect(spokenPrompts.some((p) => p.includes('Vachan listens to your conversation'))).toBe(true);
+      // Wait for provider discovery and the single privacy disclosure before consent.
       await act(async () => {});
+      expect(spokenPrompts.some((p) => p.includes('I will listen to both of you and make a record'))).toBe(true);
       fireEvent.click(screen.getByText('Borrower agrees'));
       fireEvent.click(screen.getByText('Lender agrees'));
       act(() => {
@@ -194,7 +194,7 @@ describe('Voice-First Conversation Flow (Single-Screen Auto-Advancing Experience
       onresult: any = null;
       onerror: any = null;
       onend: any = null;
-      start() {}
+      start() { this.onstart?.(); }
       stop() {}
       abort() {}
     }
@@ -224,6 +224,7 @@ describe('Voice-First Conversation Flow (Single-Screen Auto-Advancing Experience
       render(<App />);
       fireEvent.click(screen.getByRole('button', { name: 'Start a conversation' }));
 
+      await act(async () => {});
       // Stop speaking cancels active synthesis
       expect(screen.getByText(/Stop speaking/i)).toBeDefined();
       fireEvent.click(screen.getByText(/Stop speaking/i));

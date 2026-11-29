@@ -24,7 +24,7 @@ function lastReceiptAnswer(turns: DiscussionTurn[]) {
   const q=last.question.trim();
   // Only an explicit yes/no question; never infer from "or not yet".
   if (!/^(?:has|have)\s+.+\breceived\b.+(?:full amount|in full|all the money)\??$/iu.test(q) && !/^क्या .+पूरा पैसा.+(?:मिल गया है|मिल चुका है|मिल चुका है\?|मिल गया\?)\??$/u.test(q)) return undefined;
-  if (/\bor\b|या/u.test(q))return undefined;
+  if (/\bor\b|(?:^|\s)या(?:\s|$)/u.test(q))return undefined;
   return receiptAnswer(last.text);
 }
 /** Provisional facts only. The model cannot invoke the reducer, consent or seal. */
@@ -43,6 +43,8 @@ export function decodeProposal(raw: unknown, turns: DiscussionTurn[]): Conversat
     if (!v) return undefined;
     const n = normalizeAndValidateName(v);
     if (!n.valid || !/[\p{L}\p{M}]/u.test(v)) throw new Error('Invalid name');
+    // A name must actually occur in the discussion; an unrelated valid quote is not enough.
+    if (!turns.some(t=>t.text.normalize('NFC').toLocaleLowerCase().includes(n.normalized.toLocaleLowerCase()))) return undefined;
     return n.normalized;
   };
   const money = (key: 'principalRupees' | 'totalRupees' | 'extraRupees') => {

@@ -92,6 +92,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
   const [analysisFailed, setAnalysisFailed] = useState(false);
   const modeRef = useRef<InterpreterMode>('basic');
   const consentStartedRef = useRef(false);
+  const initialDisclosureRef = useRef<{mode:InterpreterMode;recording:boolean;speech?:'local'|'remote'} | null>(null);
   const discussionRef = useRef<DiscussionTurn[]>([]);
   const analysisRef = useRef<AbortController | null>(null);
   const promptRef = useRef('');
@@ -171,6 +172,28 @@ export const VoiceConversationFlow: React.FC<Props> = ({
     });
   };
 
+  const buildDisclosure = (ctrl:VoiceController, mode:InterpreterMode, recording:boolean, speech:'local'|'remote'|undefined):string => {
+    const currentCaps=ctrl.getCapabilities();
+    const hi=isHiRef.current;
+    let disclosure:string;
+    if(!currentCaps.canUseRecognition){
+      disclosure=currentCaps.isFirefox
+        ? (hi?'Firefox में आवाज़ पहचान बंद रहती है। कृपया Google Chrome खोलें या नीचे लिखकर बनाएँ।':'Firefox disables speech recognition by default. Please open Vachan in Google Chrome for voice, or switch to typing below.')
+        : (hi?'माइक्रोफ़ोन उपलब्ध नहीं है। अनुमति और कनेक्शन की जाँच करें।':'Voice recognition is not available. Check microphone permission and use HTTPS or localhost.');
+    }else{
+      const externalAudio=!recording || speech==='remote';
+      const externalText=mode==='remote';
+      disclosure=hi?'मैं आपकी बातचीत सुनकर वचन बनाऊँगा।':'I will listen to both of you and make a record.';
+      if(externalAudio) disclosure+=hi?' आवाज़ ऑनलाइन सेवा में जा सकती है।':' Your audio may be processed online.';
+      if(externalText) disclosure+=hi?' बातचीत का लिखा रूप बाहरी एआई सेवा को जाएगा।':' The transcript goes to an external AI service.';
+      if(!externalAudio&&!externalText) disclosure+=hi?' आवाज़ और बातचीत इसी कंप्यूटर पर संसाधित होंगी।':' Your audio and discussion are processed on this computer.';
+      if(mode==='basic') disclosure+=hi?' इस सीमित मोड में कुछ बातें छूट सकती हैं।':' Basic mode may miss parts of the discussion.';
+      disclosure+=hi?' वचन ऑडियो नहीं रखता। दोनों लोग सहमति दें।':' Vachan does not keep the audio. Both people, tap agree to begin.';
+    }
+
+    return disclosure;
+  };
+
   useEffect(() => {
     const ctrl = new VoiceController({
       callbacks: {
@@ -213,23 +236,8 @@ export const VoiceConversationFlow: React.FC<Props> = ({
       if (recording) setUnavailableReason(null);
       modeRef.current = mode;
       setInterpreterMode(mode);
-      const currentCaps=ctrl.getCapabilities();
-      const hi=isHiRef.current;
-      let disclosure:string;
-      if(!currentCaps.canUseRecognition){
-        disclosure=currentCaps.isFirefox
-          ? (hi?'Firefox में आवाज़ पहचान बंद रहती है। कृपया Google Chrome खोलें या नीचे लिखकर बनाएँ।':'Firefox disables speech recognition by default. Please open Vachan in Google Chrome for voice, or switch to typing below.')
-          : (hi?'माइक्रोफ़ोन उपलब्ध नहीं है। अनुमति और कनेक्शन की जाँच करें।':'Voice recognition is not available. Check microphone permission and use HTTPS or localhost.');
-      }else{
-        const externalAudio=!recording || speech==='remote';
-        const externalText=mode==='remote';
-        disclosure=hi?'मैं आपकी बातचीत सुनकर वचन बनाऊँगा।':'I will listen to both of you and make a record.';
-        if(externalAudio) disclosure+=hi?' आवाज़ ऑनलाइन सेवा में जा सकती है।':' Your audio may be processed online.';
-        if(externalText) disclosure+=hi?' बातचीत का लिखा रूप बाहरी एआई सेवा को जाएगा।':' The transcript goes to an external AI service.';
-        if(!externalAudio&&!externalText) disclosure+=hi?' आवाज़ और बातचीत इसी कंप्यूटर पर संसाधित होंगी।':' Your audio and discussion are processed on this computer.';
-        if(mode==='basic') disclosure+=hi?' इस सीमित मोड में कुछ बातें छूट सकती हैं।':' Basic mode may miss parts of the discussion.';
-        disclosure+=hi?' वचन ऑडियो नहीं रखता। दोनों लोग सहमति दें।':' Vachan does not keep the audio. Both people, tap agree to begin.';
-      }
+      initialDisclosureRef.current={mode,recording,speech};
+      const disclosure=buildDisclosure(ctrl,mode,recording,speech);
       setSpokenNotice(disclosure);
       setStatusReady(true);
       ctrl.speak(disclosure,langTagRef.current,speedRef.current);
@@ -258,6 +266,15 @@ export const VoiceConversationFlow: React.FC<Props> = ({
     voiceCtrlRef.current?.invalidateContext();
     setLastHeardText('');
     setInterimText('');
+    if (stageRef.current === 'START') {
+      consentStartedRef.current=false;
+      setBorrowerConsent(false);
+      setLenderConsent(false);
+      const config=initialDisclosureRef.current;
+      const ctrl=voiceCtrlRef.current;
+      if(config&&ctrl){const msg=buildDisclosure(ctrl,config.mode,config.recording,config.speech);setSpokenNotice(msg);ctrl.speak(msg,langTagRef.current,speedRef.current);}
+      return;
+    }
     if (['REVIEW', 'HANDOFF_BORROWER', 'COMPREHENSION', 'CONFIRM_BORROWER', 'HANDOFF_LENDER', 'CONFIRM_LENDER'].includes(stageRef.current)) {
       answersRef.current = [];
       borrowerConfAtRef.current = null;

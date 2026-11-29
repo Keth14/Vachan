@@ -26,6 +26,21 @@ jobs:
           curl --fail --silent -H 'Content-Type: application/json' -d '{"text":"क्या आपको पूरा पैसा मिला?","language":"hi-IN","slow":false}' http://localhost:3000/api/speak -o /tmp/vachan-prompt.wav
           test $(wc -c < /tmp/vachan-prompt.wav) -gt 44
           test $(head -c 4 /tmp/vachan-prompt.wav) = RIFF
+      - run: |
+          espeak-ng -v en-in -s 140 -w /tmp/vachan-discussion.wav "Ram is lending Krishna two thousand rupees. Krishna will return two thousand two hundred rupees after six months. Krishna has received all the money. Both agree."
+          espeak-ng -v en-in -s 125 -w /tmp/vachan-ram.wav "Ram"
+          espeak-ng -v en-in -s 125 -w /tmp/vachan-krishna.wav "Krishna"
+          espeak-ng -v en-in -s 125 -w /tmp/vachan-duration.wav "six months"
+          espeak-ng -v en-in -s 125 -w /tmp/vachan-yes.wav "yes"
+          espeak-ng -v en-in -s 125 -w /tmp/vachan-repayment.wav "two thousand two hundred rupees"
+          npm install --no-save --package-lock=false playwright-core@1.51.1
+          node server/browser-live.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: synthetic-audio-browser-evidence
+          path: /tmp/vachan-browser
+          if-no-files-found: ignore
       - if: failure()
         run: docker compose logs --tail 50
       - if: always()
