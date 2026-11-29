@@ -9,6 +9,7 @@ export interface VoiceCapabilities {
   hasRecognitionAPI: boolean;
   hasSynthesisAPI: boolean;
   canUseRecognition: boolean;
+  isFirefox?: boolean;
   unavailableReason?: VoiceUnavailableReason;
 }
 
@@ -48,11 +49,13 @@ export function detectVoiceCapabilities(
   }
 
   if (!hasRec) {
+    const ua = String(win?.navigator?.userAgent ?? '');
     return {
       isSecureOrigin: true,
       hasRecognitionAPI: false,
       hasSynthesisAPI: hasSynth,
       canUseRecognition: false,
+      isFirefox: /Firefox/i.test(ua),
       unavailableReason: 'unsupported_browser',
     };
   }

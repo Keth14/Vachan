@@ -24,7 +24,6 @@ import { formatINR, exactRupeesToPaise } from '../../engines/conversation/format
 import { parseNumber, interpretConsent } from '../../engines/language';
 import { generateAgreementId } from '../../engines/trust/id';
 import type { ExportPackage } from '../../engines/trust/schema';
-import { VoiceOrb } from './VoiceOrb';
 import { SealedView } from '../agreement/SealedView';
 
 export type VoiceStage =
@@ -67,7 +66,9 @@ export const VoiceConversationFlow: React.FC<Props> = ({
   const [interimText, setInterimText] = useState('');
   const [spokenNotice, setSpokenNotice] = useState('');
   const [unavailableReason, setUnavailableReason] = useState<VoiceUnavailableReason | null>(null);
+  const [isFirefoxBrowser, setIsFirefoxBrowser] = useState(false);
   const [readingSpeed, setReadingSpeed] = useState<ReadingSpeed>('normal');
+  const [showTypedFallback, setShowTypedFallback] = useState(false);
   const [fallbackInput, setFallbackInput] = useState('');
   const [comprehensionAttempts, setComprehensionAttempts] = useState(0);
   const [comprehensionResult, setComprehensionResult] = useState<
@@ -82,6 +83,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
   const sessionIdRef = useRef(`voice-${Date.now()}`);
   const agreementIdRef = useRef<string | null>(null);
   const voiceCtrlRef = useRef<VoiceController | null>(null);
+  const silenceAdvanceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const stageRef = useRef(stage);
   stageRef.current = stage;
@@ -104,6 +106,13 @@ export const VoiceConversationFlow: React.FC<Props> = ({
   const borrowerConfViaRef = useRef(borrowerConfVia);
   borrowerConfViaRef.current = borrowerConfVia;
 
+  const clearSilenceTimer = () => {
+    if (silenceAdvanceTimerRef.current) {
+      clearTimeout(silenceAdvanceTimerRef.current);
+      silenceAdvanceTimerRef.current = null;
+    }
+  };
+
   const makeContext = (s: VoiceStage): VoiceContextBinding => ({
     sessionId: sessionIdRef.current,
     step: s === 'START' ? 'CONSENT' : s === 'LISTEN' ? 'COLLECT' : (s as any),
@@ -123,6 +132,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
     listenAfter: boolean,
     continuous = false
   ) => {
+    clearSilenceTimer();
     stageRef.current = targetStage;
     setSpokenNotice(promptText);
     const ctrl = voiceCtrlRef.current;
@@ -136,8 +146,8 @@ export const VoiceConversationFlow: React.FC<Props> = ({
           if (stageRef.current === 'LISTEN' && !isPausedRef.current) {
             setSpokenNotice(
               isHiRef.current
-                ? 'माइक्रोफ़ोन रुक गया है। जारी रखने के लिए "फिर सुनें" दबाएँ या "बात पूरी हुई" चुनें।'
-                : 'Microphone paused. Tap Resume to keep listening, or Done talking to review.'
+                ? 'माइक्रोफ़ोन रुक गया है। फिर सुनने के लिए बीच का बटन दबाएँ।'
+                : 'Microphone paused. Tap the microphone to keep listening.'
             );
           }
         },
@@ -145,7 +155,6 @@ export const VoiceConversationFlow: React.FC<Props> = ({
     });
   };
 
-  // Initialize VoiceController once
   useEffect(() => {
     const ctrl = new VoiceController({
       callbacks: {
@@ -163,24 +172,36 @@ export const VoiceConversationFlow: React.FC<Props> = ({
         onFallbackToTyped: (reason) => {
           setUnavailableReason(reason);
         },
-        onMissingVoiceOnce: () => {
-          // Spoken content is always shown as text in spokenNotice
-        },
+        onMissingVoiceOnce: () => {},
       },
     });
     voiceCtrlRef.current = ctrl;
     setOrbState(ctrl.getState());
-    if (!ctrl.getCapabilities().canUseRecognition) {
-      setUnavailableReason(ctrl.getCapabilities().unavailableReason ?? 'unsupported_browser');
+    const caps = ctrl.getCapabilities();
+    setIsFirefoxBrowser(Boolean(caps.isFirefox));
+
+    if (!caps.canUseRecognition) {
+      const reason = caps.unavailableReason ?? 'unsupported_browser';
+      setUnavailableReason(reason);
+      const msg = caps.isFirefox
+        ? isHi
+          ? 'Firefox में आवाज़ पहचान बंद रहती है। कृपया Google Chrome खोलें या नीचे लिखकर बनाएँ।'
+          : 'Firefox disables speech recognition by default. Please open Vachan in Google Chrome for voice, or switch to typing below.'
+        : isHi
+          ? 'वचन आपकी बातचीत सुनकर लिखित रिकॉर्ड बनाता है। अभी इस ब्राउज़र में माइक्रोफ़ोन उपलब्ध नहीं है।'
+          : 'Voice recognition is not available in this browser or connection. Please use Chrome over HTTPS/localhost, or switch to typing below.';
+      setSpokenNotice(msg);
+      ctrl.speak(msg, langTag, readingSpeed);
+    } else {
+      const disclosure = isHi
+        ? 'वचन आपकी बातचीत सुनकर लिखित रिकॉर्ड बनाता है। शुरू करने के लिए दोनों लोग नीचे सहमति दबाएँ।'
+        : 'Vachan listens to your conversation to build a written record. Both people, tap agree below to start talking.';
+      setSpokenNotice(disclosure);
+      ctrl.speak(disclosure, langTag, readingSpeed);
     }
 
-    const disclosure = isHi
-      ? 'वचन आपकी बातचीत सुनकर लिखित रिकॉर्ड बनाता है। ब्राउज़र की स्पीच सेवा इंटरनेट का उपयोग कर सकती है। शुरू करने के लिए दोनों पक्षों की सहमति ज़रूरी है।'
-      : 'Vachan listens to your conversation to build a written record. Your browser speech service may process audio online. Both participants must agree to start.';
-    setSpokenNotice(disclosure);
-    ctrl.speak(disclosure, langTag, readingSpeed);
-
     return () => {
+      clearSilenceTimer();
       ctrl.dispose();
       voiceCtrlRef.current = null;
     };
@@ -214,11 +235,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
         lenderName: u.parties.lenderName,
         borrowerName: u.parties.borrowerName,
         principalPaise: u.terms.principalPaise,
-        rateBps: u.terms.rateBps,
-        ratePeriod: u.terms.ratePeriod,
-        method: u.terms.method,
         durationMonths: u.terms.durationMonths,
-        disbursementStatus: u.disbursementStatus,
       };
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Unable to compute loan summary.');
@@ -227,6 +244,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
   })();
 
   const advanceAfterUnderstanding = (nextU: ConversationUnderstanding) => {
+    clearSilenceTimer();
     const q = getNextClarificationQuestion(nextU, isHiRef.current ? 'hi' : 'en');
     if (q) {
       setStage('CLARIFY');
@@ -289,10 +307,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
     });
     st = conversationReducer(st, { type: 'CONSENT_BORROWER' });
     st = conversationReducer(st, { type: 'CONSENT_LENDER' });
-    st = conversationReducer(st, {
-      type: 'PROCEED_FROM_CONSENT',
-      inputMode: 'voice',
-    });
+    st = conversationReducer(st, { type: 'PROCEED_FROM_CONSENT', inputMode: 'voice' });
     const rev = st.reviewRevision;
     st = conversationReducer(st, { type: 'PROCEED_TO_BORROWER_HANDOFF', revision: rev });
     st = conversationReducer(st, { type: 'CONFIRM_BORROWER_HANDOFF', revision: rev });
@@ -341,6 +356,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
     });
     const sealed = sealReviewedAgreement(st, agreementIdRef.current, lenAt);
     if (sealed.ok) {
+      clearSilenceTimer();
       voiceCtrlRef.current?.invalidateContext();
       setSealedPkg(sealed.pkg);
       setStage('SEALED');
@@ -364,6 +380,14 @@ export const VoiceConversationFlow: React.FC<Props> = ({
       if (nextU.lastError) {
         setErrorMsg(nextU.lastError);
       }
+      // Auto-advance after 2.6s of natural pause once discussion has content
+      clearSilenceTimer();
+      silenceAdvanceTimerRef.current = setTimeout(() => {
+        if (stageRef.current === 'LISTEN' && !isPausedRef.current) {
+          voiceCtrlRef.current?.invalidateContext();
+          advanceAfterUnderstanding(understandingRef.current);
+        }
+      }, 2600);
       return;
     }
 
@@ -388,7 +412,6 @@ export const VoiceConversationFlow: React.FC<Props> = ({
         speakPromptAndListen(msg, 'HANDOFF_BORROWER', false);
         return;
       }
-      // Treat as spoken correction
       const nextU = processConversationSegment(understandingRef.current, text);
       setUnderstanding(nextU);
       advanceAfterUnderstanding(nextU);
@@ -433,8 +456,8 @@ export const VoiceConversationFlow: React.FC<Props> = ({
         setComprehensionResult('correct');
         setStage('CONFIRM_BORROWER');
         const msg = isHiRef.current
-          ? `सही उत्तर। ${understandingRef.current.parties.borrowerName}, क्या आप इन शर्तों से सहमत हैं? हाँ या नहीं बोलें।`
-          : `That is right. ${understandingRef.current.parties.borrowerName}, do you agree to these terms? Please say yes or no.`;
+          ? `सही उत्तर। ${uNow.parties.borrowerName}, क्या आप इन शर्तों से सहमत हैं? हाँ या नहीं बोलें।`
+          : `That is right. ${uNow.parties.borrowerName}, do you agree to these terms? Please say yes or no.`;
         speakPromptAndListen(msg, 'CONFIRM_BORROWER', true, false);
       } else {
         const nextAttempts = comprehensionAttempts + 1;
@@ -443,8 +466,8 @@ export const VoiceConversationFlow: React.FC<Props> = ({
           setComprehensionResult('incorrect_after_explanation');
           setStage('CONFIRM_BORROWER');
           const msg = isHiRef.current
-            ? `कुल वापसी ${formatINR(total)} है। ${understandingRef.current.parties.borrowerName}, क्या आप इन शर्तों से सहमत हैं?`
-            : `The total to return is ${formatINR(total)}. ${understandingRef.current.parties.borrowerName}, do you agree to these terms?`;
+            ? `कुल वापसी ${formatINR(total)} है। ${uNow.parties.borrowerName}, क्या आप इन शर्तों से सहमत हैं?`
+            : `The total to return is ${formatINR(total)}. ${uNow.parties.borrowerName}, do you agree to these terms?`;
           speakPromptAndListen(msg, 'CONFIRM_BORROWER', true, false);
         } else {
           const explainMsg = isHiRef.current
@@ -503,30 +526,52 @@ export const VoiceConversationFlow: React.FC<Props> = ({
     }
   };
 
-  const handleStartListeningSession = () => {
+  const startListeningNow = () => {
     setIsPaused(false);
     setStage('LISTEN');
     const prompt = isHi
-      ? 'अब स्वाभाविक रूप से बात करें। बताएं कि कौन किसको कितने पैसे, किस ब्याज और कितने महीनों के लिए दे रहा है।'
+      ? 'अब स्वाभाविक रूप से बात करें — कौन किसको कितने पैसे, किस ब्याज और कितने महीनों के लिए दे रहा है।'
       : 'Go ahead and talk naturally about who is lending, how much, the interest, and when it will be returned.';
     speakPromptAndListen(prompt, 'LISTEN', true, true);
   };
 
-  const handlePauseResume = () => {
-    if (isPaused) {
-      setIsPaused(false);
-      voiceCtrlRef.current?.startListening(makeContext(stage), {
-        continuous: stage === 'LISTEN',
-      });
-    } else {
-      setIsPaused(true);
-      voiceCtrlRef.current?.invalidateContext();
+  // Auto-start as soon as BOTH participants tap agree (2 taps total, zero extra Start button!)
+  const handleConsentTap = (who: 'borrower' | 'lender') => {
+    const nextB = who === 'borrower' ? !borrowerConsent : borrowerConsent;
+    const nextL = who === 'lender' ? !lenderConsent : lenderConsent;
+    setBorrowerConsent(nextB);
+    setLenderConsent(nextL);
+    if (nextB && nextL && !unavailableReason) {
+      startListeningNow();
     }
   };
 
-  const handleFinishDiscussion = () => {
-    voiceCtrlRef.current?.invalidateContext();
-    advanceAfterUnderstanding(understanding);
+  const handleCentralOrbTap = () => {
+    if (stage === 'START') {
+      if (unavailableReason) {
+        setUnavailableReason(null);
+        voiceCtrlRef.current?.handleOrbTap(makeContext('START'));
+        return;
+      }
+      if (borrowerConsent && lenderConsent) {
+        startListeningNow();
+      } else {
+        voiceCtrlRef.current?.speak(spokenNotice, langTag, readingSpeed);
+      }
+      return;
+    }
+    if (stage === 'LISTEN') {
+      if (isPaused) {
+        setIsPaused(false);
+        voiceCtrlRef.current?.startListening(makeContext('LISTEN'), { continuous: true });
+      } else {
+        clearSilenceTimer();
+        setIsPaused(true);
+        voiceCtrlRef.current?.invalidateContext();
+      }
+      return;
+    }
+    voiceCtrlRef.current?.handleOrbTap(makeContext(stage));
   };
 
   const handleBorrowerHandoffTap = () => {
@@ -554,72 +599,123 @@ export const VoiceConversationFlow: React.FC<Props> = ({
     handleSpokenSegment(txt);
   };
 
-  const reasonText = (reason: VoiceUnavailableReason): string => {
-    if (reason === 'insecure_origin') {
-      return isHi
-        ? 'माइक्रोफ़ोन के लिए HTTPS या localhost आवश्यक है। आप माइक्रोफ़ोन के बिना लिखकर आगे बढ़ सकते हैं।'
-        : 'Browser microphone access requires HTTPS or localhost. You can switch to the typed agreement flow.';
-    }
-    if (reason === 'permission_denied') {
-      return isHi
-        ? 'माइक्रोफ़ोन की अनुमति अस्वीकार की गई थी। ब्राउज़र सेटिंग से अनुमति दें या लिखकर आगे बढ़ें।'
-        : 'Microphone permission was denied. Please allow microphone access and retry, or switch to typing.';
-    }
-    return isHi
-      ? 'इस ब्राउज़र में स्पीच पहचान उपलब्ध नहीं है। कृपया Chrome का उपयोग करें या लिखकर आगे बढ़ें।'
-      : 'Speech recognition is not available in this browser. Please use Chrome or switch to typing.';
-  };
+  if (stage === 'SEALED' && sealedPkg) {
+    return (
+      <main className="vachan-flow-container">
+        <SealedView
+          pkg={sealedPkg}
+          language={language}
+          onVerifyPackage={onVerifyPackage}
+          onReturnHome={onExitToHome}
+        />
+      </main>
+    );
+  }
+
+  if (stage === 'REJECTED') {
+    return (
+      <main className="vachan-flow-container">
+        <section className="vachan-step-card">
+          <h2 className="vachan-step-title">
+            {isHi
+              ? `${rejectionSource === 'borrower' ? understanding.parties.borrowerName : understanding.parties.lenderName} ने सहमति नहीं दी।`
+              : `${rejectionSource === 'borrower' ? understanding.parties.borrowerName : understanding.parties.lenderName} did not agree.`}
+          </h2>
+          <p className="vachan-prose">
+            {isHi ? 'कोई रिकॉर्ड सील नहीं किया गया।' : 'No record was sealed.'}
+          </p>
+          <button type="button" className="vachan-primary-btn" onClick={onExitToHome}>
+            {isHi ? 'होम पर लौटें' : 'Return to Home'}
+          </button>
+        </section>
+      </main>
+    );
+  }
+
+  const orbStatusLabel = (() => {
+    if (orbState === 'listening') return isHi ? 'सुन रहा है...' : 'Listening...';
+    if (orbState === 'speaking') return isHi ? 'बोल रहा है...' : 'Speaking...';
+    if (orbState === 'thinking') return isHi ? 'समझ रहा है...' : 'Understanding...';
+    if (orbState === 'unavailable') return isHi ? 'माइक्रोफ़ोन उपलब्ध नहीं' : 'Microphone unavailable';
+    return isHi ? 'बोलने के लिए दबाएँ' : 'Tap to speak';
+  })();
+
+  const understoodChips: string[] = [];
+  if (understanding.parties.lenderName && understanding.parties.borrowerName) {
+    understoodChips.push(`${understanding.parties.lenderName} → ${understanding.parties.borrowerName}`);
+  }
+  if (understanding.terms.principalPaise !== undefined) {
+    understoodChips.push(formatINR(understanding.terms.principalPaise));
+  }
+  if (understanding.terms.durationMonths !== undefined) {
+    understoodChips.push(`${understanding.terms.durationMonths} ${isHi ? 'महीने' : 'months'}`);
+  }
+  if (understanding.terms.rateBps !== undefined) {
+    understoodChips.push(
+      understanding.terms.rateBps === 0
+        ? isHi ? '0% ब्याज' : 'No interest'
+        : `${understanding.terms.rateBps / 100}%`
+    );
+  }
 
   return (
-    <main className="vachan-flow-container">
-      {stage !== 'SEALED' && (
-        <div className="vachan-voice-bar" aria-label="Voice controls">
-          <VoiceOrb
-            orbState={orbState}
-            language={language}
-            onTap={() => {
-              if (stage === 'LISTEN') {
-                handlePauseResume();
-              } else {
-                voiceCtrlRef.current?.handleOrbTap(makeContext(stage));
-              }
-            }}
-          />
-          <div className="vachan-speech-tools">
-            <button
-              type="button"
-              className="vachan-change-btn"
-              onClick={() => voiceCtrlRef.current?.speak(spokenNotice, langTag, readingSpeed)}
-            >
-              🔊 {isHi ? 'फिर सुनें' : 'Repeat'}
-            </button>
-            <button
-              type="button"
-              className="vachan-change-btn"
-              onClick={() => setReadingSpeed((s) => (s === 'normal' ? 'slow' : 'normal'))}
-            >
-              {isHi
-                ? `गति: ${readingSpeed === 'slow' ? 'धीमी' : 'सामान्य'}`
-                : `Speed: ${readingSpeed === 'slow' ? 'Slow' : 'Normal'}`}
-            </button>
-          </div>
-          {spokenNotice && (
-            <p className="vachan-spoken-text" aria-live="polite">
-              {spokenNotice}
-            </p>
-          )}
-          {interimText && (
-            <p className="vachan-transcript-interim" aria-live="polite">
-              {interimText}
-            </p>
-          )}
+    <main className="vachan-flow-container vachan-single-stage">
+      {/* Central Conversation Stage */}
+      <section className="vachan-step-card vachan-central-stage" aria-live="polite">
+        <div className="vachan-central-orb-wrap">
+          <button
+            type="button"
+            className={`vachan-central-orb state-${orbState}`}
+            onClick={handleCentralOrbTap}
+            aria-label={orbStatusLabel}
+          >
+            <span aria-hidden="true">
+              {orbState === 'listening'
+                ? '●'
+                : orbState === 'speaking'
+                  ? '◉'
+                  : orbState === 'unavailable'
+                    ? '⊘'
+                    : '🎤'}
+            </span>
+          </button>
+          <span className="vachan-orb-status">{orbStatusLabel}</span>
         </div>
-      )}
 
-      {unavailableReason && stage === 'START' && (
-        <div className="vachan-notice-banner" role="alert">
-          <p>{reasonText(unavailableReason)}</p>
-          <div className="vachan-secondary-row">
+        <h2 className="vachan-central-prompt">{spokenNotice}</h2>
+
+        {interimText && (
+          <p className="vachan-transcript-interim" aria-live="polite">
+            {interimText}
+          </p>
+        )}
+
+        {understoodChips.length > 0 && stage !== 'START' && (
+          <div className="vachan-understood-chips" aria-label="Understood so far">
+            {understoodChips.map((chip, idx) => (
+              <span key={idx} className="vachan-chip">
+                {chip}
+              </span>
+            ))}
+          </div>
+        )}
+
+        {errorMsg && (
+          <p className="vachan-field-error" role="alert">
+            {errorMsg}
+          </p>
+        )}
+
+        {/* Stage-specific minimal physical/voice actions */}
+        {unavailableReason && stage === 'START' && (
+          <div className="vachan-step-actions">
+            {isFirefoxBrowser && (
+              <p className="vachan-subtext">
+                {isHi
+                  ? 'सुझाव: आवाज़ से बातचीत के लिए Google Chrome का उपयोग करें।'
+                  : 'Tip: Open this link in Google Chrome for voice conversation.'}
+              </p>
+            )}
             <button
               type="button"
               className="vachan-secondary-btn"
@@ -631,30 +727,18 @@ export const VoiceConversationFlow: React.FC<Props> = ({
               {isHi ? 'माइक्रोफ़ोन पुनः आज़माएँ' : 'Retry microphone'}
             </button>
             <button type="button" className="vachan-primary-btn" onClick={onSwitchToTyped}>
-              {isHi ? 'लिखकर बनाएँ →' : 'Switch to typed agreement →'}
+              {isHi ? 'लिखकर बनाएँ →' : 'Switch to typing →'}
             </button>
           </div>
-        </div>
-      )}
+        )}
 
-      {errorMsg && (
-        <div className="vachan-error-banner" role="alert">
-          {errorMsg}
-        </div>
-      )}
-
-      {stage === 'START' && (
-        <section className="vachan-step-card">
-          <div className="vachan-step-eyebrow">{isHi ? 'चरण 1 · सहमति' : 'START · CONSENT'}</div>
-          <h2 className="vachan-step-title">
-            {isHi ? 'बातचीत शुरू करने की सहमति' : 'Agree to start listening'}
-          </h2>
+        {stage === 'START' && !unavailableReason && (
           <div className="vachan-consent-checks">
             <button
               type="button"
               className={`vachan-check-btn ${borrowerConsent ? 'checked' : ''}`}
               aria-pressed={borrowerConsent}
-              onClick={() => setBorrowerConsent((v) => !v)}
+              onClick={() => handleConsentTap('borrower')}
             >
               <span>{borrowerConsent ? '✓' : '○'}</span>
               <span>{isHi ? 'उधार लेने वाला सहमत है' : 'Borrower agrees'}</span>
@@ -663,112 +747,65 @@ export const VoiceConversationFlow: React.FC<Props> = ({
               type="button"
               className={`vachan-check-btn ${lenderConsent ? 'checked' : ''}`}
               aria-pressed={lenderConsent}
-              onClick={() => setLenderConsent((v) => !v)}
+              onClick={() => handleConsentTap('lender')}
             >
               <span>{lenderConsent ? '✓' : '○'}</span>
               <span>{isHi ? 'उधार देने वाला सहमत है' : 'Lender agrees'}</span>
             </button>
           </div>
-          <div className="vachan-step-actions">
+        )}
+
+        {stage === 'LISTEN' && (
+          <div className="vachan-secondary-row">
             <button
               type="button"
               className="vachan-primary-btn"
-              disabled={!borrowerConsent || !lenderConsent || Boolean(unavailableReason)}
-              onClick={handleStartListeningSession}
+              onClick={() => {
+                clearSilenceTimer();
+                voiceCtrlRef.current?.invalidateContext();
+                advanceAfterUnderstanding(understanding);
+              }}
             >
-              {isHi ? 'सुनना शुरू करें →' : 'Start listening →'}
-            </button>
-            <button type="button" className="vachan-link-btn" onClick={onExitToHome}>
-              {isHi ? '← वापस जाएँ' : '← Back to Home'}
-            </button>
-          </div>
-        </section>
-      )}
-
-      {stage === 'LISTEN' && (
-        <section className="vachan-step-card">
-          <div className="vachan-step-eyebrow">{isHi ? 'सुन रहा है' : 'LISTEN'}</div>
-          <h2 className="vachan-step-title">
-            {isHi ? 'अपनी शर्तों पर बात करें' : 'Discuss your loan terms'}
-          </h2>
-          {understanding.segments.length > 0 && (
-            <div className="vachan-info-box">
-              {understanding.segments.map((seg, i) => (
-                <p key={i}>“{seg}”</p>
-              ))}
-            </div>
-          )}
-          <div className="vachan-step-actions">
-            <button type="button" className="vachan-primary-btn" onClick={handleFinishDiscussion}>
               {isHi ? 'बात पूरी हुई →' : 'Done talking →'}
             </button>
-            <button type="button" className="vachan-secondary-btn" onClick={handlePauseResume}>
-              {isPaused ? (isHi ? 'फिर सुनें' : 'Resume') : isHi ? 'रोकें (Pause)' : 'Pause'}
+            <button type="button" className="vachan-secondary-btn" onClick={handleCentralOrbTap}>
+              {isPaused ? (isHi ? 'फिर सुनें' : 'Resume') : isHi ? 'रोकें' : 'Pause'}
             </button>
           </div>
-        </section>
-      )}
+        )}
 
-      {stage === 'CLARIFY' && (
-        <section className="vachan-step-card">
-          <div className="vachan-step-eyebrow">{isHi ? 'स्पष्टीकरण' : 'CLARIFY'}</div>
-          <h2 className="vachan-step-title">
-            {getNextClarificationQuestion(understanding, language)?.text}
-          </h2>
-          {understanding.pendingConflict && (
-            <div className="vachan-secondary-row">
-              <button
-                type="button"
-                className="vachan-secondary-btn"
-                onClick={() => {
-                  const nextU = resolveUnderstandingConflict(understanding, 'keep_existing');
-                  setUnderstanding(nextU);
-                  advanceAfterUnderstanding(nextU);
-                }}
-              >
-                Keep {String(understanding.pendingConflict.existingValue)}
-              </button>
-              <button
-                type="button"
-                className="vachan-secondary-btn"
-                onClick={() => {
-                  const nextU = resolveUnderstandingConflict(understanding, 'use_proposed');
-                  setUnderstanding(nextU);
-                  advanceAfterUnderstanding(nextU);
-                }}
-              >
-                Use {String(understanding.pendingConflict.proposedValue)}
-              </button>
-            </div>
-          )}
-          <form onSubmit={handleFallbackSubmit} className="vachan-form">
-            <input
-              type="text"
-              className="vachan-input"
-              aria-label={isHi ? 'वैकल्पिक उत्तर लिखें' : 'Optional typed answer'}
-              value={fallbackInput}
-              onChange={(e) => setFallbackInput(e.target.value)}
-              placeholder={isHi ? 'बोलें या यहाँ लिखें...' : 'Speak or type here...'}
-            />
-            <button type="submit" className="vachan-secondary-btn">
-              {isHi ? 'भेजें' : 'Submit'}
+        {stage === 'CLARIFY' && understanding.pendingConflict && (
+          <div className="vachan-secondary-row">
+            <button
+              type="button"
+              className="vachan-secondary-btn"
+              onClick={() => {
+                const nextU = resolveUnderstandingConflict(understanding, 'keep_existing');
+                setUnderstanding(nextU);
+                advanceAfterUnderstanding(nextU);
+              }}
+            >
+              Keep {String(understanding.pendingConflict.existingValue)}
             </button>
-          </form>
-        </section>
-      )}
+            <button
+              type="button"
+              className="vachan-secondary-btn"
+              onClick={() => {
+                const nextU = resolveUnderstandingConflict(understanding, 'use_proposed');
+                setUnderstanding(nextU);
+                advanceAfterUnderstanding(nextU);
+              }}
+            >
+              Use {String(understanding.pendingConflict.proposedValue)}
+            </button>
+          </div>
+        )}
 
-      {stage === 'REVIEW' && computedSummary && (
-        <section className="vachan-step-card">
-          <div className="vachan-step-eyebrow">{isHi ? 'समीक्षा' : 'REVIEW'}</div>
-          <h2 className="vachan-step-title">
-            {computedSummary.lenderName} → {computedSummary.borrowerName}:{' '}
-            {formatINR(computedSummary.fin.totalPaise)}
-          </h2>
-          <p className="vachan-prose">
-            {isHi ? 'मूल रकम' : 'Principal'}: {formatINR(computedSummary.principalPaise)} ·{' '}
-            {computedSummary.durationMonths} {isHi ? 'महीने' : 'months'}
-          </p>
+        {stage === 'REVIEW' && computedSummary && (
           <div className="vachan-step-actions">
+            <p className="vachan-total-highlight">
+              {formatINR(computedSummary.fin.totalPaise)}
+            </p>
             <button
               type="button"
               className="vachan-primary-btn"
@@ -780,70 +817,37 @@ export const VoiceConversationFlow: React.FC<Props> = ({
                 speakPromptAndListen(msg, 'HANDOFF_BORROWER', false);
               }}
             >
-              {isHi ? 'हाँ, जानकारी सही है →' : 'Yes, this is correct →'}
+              {isHi ? 'हाँ, सही है →' : 'Yes, correct →'}
             </button>
           </div>
-        </section>
-      )}
+        )}
 
-      {stage === 'HANDOFF_BORROWER' && (
-        <section className="vachan-step-card">
-          <div className="vachan-step-eyebrow">{isHi ? 'हैंडऑफ़' : 'HANDOFF · BORROWER'}</div>
-          <h2 className="vachan-step-title">
-            {isHi
-              ? `फ़ोन ${understanding.parties.borrowerName} को दें।`
-              : `Pass the phone to ${understanding.parties.borrowerName}.`}
-          </h2>
+        {stage === 'HANDOFF_BORROWER' && (
           <button type="button" className="vachan-primary-btn" onClick={handleBorrowerHandoffTap}>
-            {isHi ? `मैं ${understanding.parties.borrowerName} हूँ` : `I am ${understanding.parties.borrowerName}`}
-          </button>
-        </section>
-      )}
-
-      {stage === 'COMPREHENSION' && (
-        <section className="vachan-step-card">
-          <div className="vachan-step-eyebrow">{isHi ? 'समझ की जाँच' : 'COMPREHENSION'}</div>
-          <h2 className="vachan-step-title">{spokenNotice}</h2>
-          <form onSubmit={handleFallbackSubmit} className="vachan-form">
-            <input
-              type="text"
-              className="vachan-input"
-              aria-label={isHi ? 'कुल रकम लिखें' : 'Total amount in rupees'}
-              value={fallbackInput}
-              onChange={(e) => setFallbackInput(e.target.value)}
-              placeholder={isHi ? 'बोलें या लिखें...' : 'Speak or type amount...'}
-            />
-            <div className="vachan-secondary-row">
-              <button type="submit" className="vachan-secondary-btn">
-                {isHi ? 'जाँचें' : 'Check'}
-              </button>
-              <button
-                type="button"
-                className="vachan-link-btn"
-                onClick={() => {
-                  setComprehensionResult('skipped');
-                  setStage('CONFIRM_BORROWER');
-                  const msg = isHi
-                    ? `${understanding.parties.borrowerName}, क्या आप इन शर्तों से सहमत हैं?`
-                    : `${understanding.parties.borrowerName}, do you agree to these terms?`;
-                  speakPromptAndListen(msg, 'CONFIRM_BORROWER', true, false);
-                }}
-              >
-                {isHi ? 'छोड़ें (Skip)' : 'Skip'}
-              </button>
-            </div>
-          </form>
-        </section>
-      )}
-
-      {stage === 'CONFIRM_BORROWER' && (
-        <section className="vachan-step-card">
-          <div className="vachan-step-eyebrow">{isHi ? 'उधार लेने वाले की पुष्टि' : 'CONFIRM · BORROWER'}</div>
-          <h2 className="vachan-step-title">
             {isHi
-              ? `${understanding.parties.borrowerName}, क्या आप सहमत हैं?`
-              : `${understanding.parties.borrowerName}, do you agree?`}
-          </h2>
+              ? `मैं ${understanding.parties.borrowerName} हूँ`
+              : `I am ${understanding.parties.borrowerName}`}
+          </button>
+        )}
+
+        {stage === 'COMPREHENSION' && (
+          <button
+            type="button"
+            className="vachan-secondary-btn"
+            onClick={() => {
+              setComprehensionResult('skipped');
+              setStage('CONFIRM_BORROWER');
+              const msg = isHi
+                ? `${understanding.parties.borrowerName}, क्या आप इन शर्तों से सहमत हैं?`
+                : `${understanding.parties.borrowerName}, do you agree to these terms?`;
+              speakPromptAndListen(msg, 'CONFIRM_BORROWER', true, false);
+            }}
+          >
+            {isHi ? 'जाँच छोड़ें' : 'Skip'}
+          </button>
+        )}
+
+        {stage === 'CONFIRM_BORROWER' && (
           <div className="vachan-secondary-row">
             <button
               type="button"
@@ -858,7 +862,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
                 speakPromptAndListen(msg, 'HANDOFF_LENDER', false);
               }}
             >
-              {isHi ? 'सहमत हूँ (Agree)' : 'Agree'}
+              {isHi ? 'सहमत हूँ' : 'Agree'}
             </button>
             <button
               type="button"
@@ -869,34 +873,20 @@ export const VoiceConversationFlow: React.FC<Props> = ({
                 voiceCtrlRef.current?.invalidateContext();
               }}
             >
-              {isHi ? 'असहमत (Do not agree)' : 'Do not agree'}
+              {isHi ? 'असहमत' : 'Do not agree'}
             </button>
           </div>
-        </section>
-      )}
+        )}
 
-      {stage === 'HANDOFF_LENDER' && (
-        <section className="vachan-step-card">
-          <div className="vachan-step-eyebrow">{isHi ? 'हैंडऑफ़' : 'HANDOFF · LENDER'}</div>
-          <h2 className="vachan-step-title">
-            {isHi
-              ? `फ़ोन ${understanding.parties.lenderName} को दें।`
-              : `Pass the phone to ${understanding.parties.lenderName}.`}
-          </h2>
+        {stage === 'HANDOFF_LENDER' && (
           <button type="button" className="vachan-primary-btn" onClick={handleLenderHandoffTap}>
-            {isHi ? `मैं ${understanding.parties.lenderName} हूँ` : `I am ${understanding.parties.lenderName}`}
-          </button>
-        </section>
-      )}
-
-      {stage === 'CONFIRM_LENDER' && (
-        <section className="vachan-step-card">
-          <div className="vachan-step-eyebrow">{isHi ? 'उधार देने वाले की पुष्टि' : 'CONFIRM · LENDER'}</div>
-          <h2 className="vachan-step-title">
             {isHi
-              ? `${understanding.parties.lenderName}, क्या आप सहमत हैं?`
-              : `${understanding.parties.lenderName}, do you agree?`}
-          </h2>
+              ? `मैं ${understanding.parties.lenderName} हूँ`
+              : `I am ${understanding.parties.lenderName}`}
+          </button>
+        )}
+
+        {stage === 'CONFIRM_LENDER' && (
           <div className="vachan-secondary-row">
             <button
               type="button"
@@ -904,14 +894,14 @@ export const VoiceConversationFlow: React.FC<Props> = ({
               onClick={() => {
                 handleSeal(
                   'tap',
-                  borrowerConfVia,
-                  borrowerConfAt ?? new Date().toISOString(),
-                  comprehensionResult,
-                  comprehensionAttempts
+                  borrowerConfViaRef.current,
+                  borrowerConfAtRef.current ?? new Date().toISOString(),
+                  compResultRef.current,
+                  compAttemptsRef.current
                 );
               }}
             >
-              {isHi ? 'सहमत हूँ और सील करें' : 'Agree & seal'}
+              {isHi ? 'सहमत हूँ' : 'Agree'}
             </button>
             <button
               type="button"
@@ -922,50 +912,64 @@ export const VoiceConversationFlow: React.FC<Props> = ({
                 voiceCtrlRef.current?.invalidateContext();
               }}
             >
-              {isHi ? 'असहमत (Do not agree)' : 'Do not agree'}
+              {isHi ? 'असहमत' : 'Do not agree'}
             </button>
           </div>
-        </section>
-      )}
+        )}
+      </section>
 
-      {stage === 'SEALED' && sealedPkg && (
-        <SealedView
-          pkg={sealedPkg}
-          language={language}
-          onVerifyPackage={onVerifyPackage}
-          onReturnHome={onExitToHome}
-        />
-      )}
-
-      {stage === 'REJECTED' && (
-        <section className="vachan-step-card">
-          <h2 className="vachan-step-title">
-            {isHi
-              ? `${rejectionSource === 'borrower' ? understanding.parties.borrowerName : understanding.parties.lenderName} ने सहमति नहीं दी।`
-              : `${rejectionSource === 'borrower' ? understanding.parties.borrowerName : understanding.parties.lenderName} did not agree.`}
-          </h2>
-          <p className="vachan-prose">
-            {isHi ? 'कोई रिकॉर्ड सील नहीं किया गया।' : 'No record was sealed.'}
-          </p>
-          <button type="button" className="vachan-primary-btn" onClick={onExitToHome}>
-            {isHi ? 'होम पर लौटें' : 'Return to Home'}
-          </button>
-        </section>
-      )}
-
-      {stage !== 'SEALED' && stage !== 'REJECTED' && stage !== 'START' && (
-        <div className="vachan-cancel-bar">
+      {/* Quiet secondary tools & optional hidden fallback */}
+      <div className="vachan-quiet-tools">
+        <button
+          type="button"
+          className="vachan-link-btn"
+          onClick={() => voiceCtrlRef.current?.speak(spokenNotice, langTag, readingSpeed)}
+        >
+          🔊 {isHi ? 'फिर सुनें' : 'Repeat'}
+        </button>
+        <button
+          type="button"
+          className="vachan-link-btn"
+          onClick={() => setReadingSpeed((s) => (s === 'normal' ? 'slow' : 'normal'))}
+        >
+          {readingSpeed === 'slow' ? (isHi ? 'धीमी गति' : 'Slow') : isHi ? 'सामान्य गति' : 'Normal'}
+        </button>
+        {stage !== 'START' && (
           <button
             type="button"
-            className="vachan-link-btn danger"
-            onClick={() => {
-              voiceCtrlRef.current?.invalidateContext();
-              onExitToHome();
-            }}
+            className="vachan-link-btn"
+            onClick={() => setShowTypedFallback((v) => !v)}
           >
-            {isHi ? 'रद्द करें और बाहर निकलें' : 'Cancel & exit'}
+            {isHi ? 'लिखकर जवाब दें' : 'Type instead'}
           </button>
-        </div>
+        )}
+        <button
+          type="button"
+          className="vachan-link-btn danger"
+          onClick={() => {
+            clearSilenceTimer();
+            voiceCtrlRef.current?.invalidateContext();
+            onExitToHome();
+          }}
+        >
+          {isHi ? 'बाहर निकलें' : 'Exit'}
+        </button>
+      </div>
+
+      {showTypedFallback && stage !== 'START' && (
+        <form onSubmit={handleFallbackSubmit} className="vachan-form vachan-fallback-drawer">
+          <input
+            type="text"
+            className="vachan-input"
+            aria-label={isHi ? 'उत्तर लिखें' : 'Type response'}
+            value={fallbackInput}
+            onChange={(e) => setFallbackInput(e.target.value)}
+            placeholder={isHi ? 'यहाँ लिखें...' : 'Type here...'}
+          />
+          <button type="submit" className="vachan-secondary-btn">
+            {isHi ? 'भेजें' : 'Send'}
+          </button>
+        </form>
       )}
     </main>
   );

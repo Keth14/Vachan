@@ -3,8 +3,8 @@ import { render, screen, fireEvent, act } from '@testing-library/react';
 import { App } from '../../src/app/App';
 import { verifyPackage } from '../../src/engines/trust/verify';
 
-describe('Voice-First Conversation Flow (Mandatory Zero-Typing Acceptance Test)', () => {
-  it('completes the exact Ramesh/Suresh ₹20,000 0% 6-month conversation via speech without typing', () => {
+describe('Voice-First Conversation Flow (Single-Screen Auto-Advancing Experience)', () => {
+  it('completes the exact Ramesh/Suresh ₹20,000 0% 6-month conversation via speech with auto-start and natural pause auto-advance', () => {
     const recInstances: any[] = [];
     const spokenPrompts: string[] = [];
 
@@ -35,7 +35,6 @@ describe('Voice-First Conversation Flow (Mandatory Zero-Typing Acceptance Test)'
         getVoices: () => [{ lang: 'en-IN', name: 'Indian English' }],
         speak: (u: any) => {
           spokenPrompts.push(u.text);
-          // Complete TTS synchronously in test so listening resumes automatically
           setTimeout(() => u.onend?.(), 0);
         },
         cancel: vi.fn(),
@@ -58,22 +57,20 @@ describe('Voice-First Conversation Flow (Mandatory Zero-Typing Acceptance Test)'
     try {
       render(<App />);
 
-      // 1. Home has unmistakable large central microphone CTA: Start a conversation
+      // 1. Home has unmistakable large central microphone CTA
       fireEvent.click(screen.getByRole('button', { name: 'Start a conversation' }));
       act(() => {
         vi.advanceTimersByTime(10);
       });
 
-      // 2. Spoken privacy disclosure was spoken + dual consent taps
+      // 2. Spoken privacy disclosure + 2 consent taps auto-start continuous listening (no 3rd tap!)
       expect(spokenPrompts.some((p) => p.includes('Vachan listens to your conversation'))).toBe(true);
       fireEvent.click(screen.getByText('Borrower agrees'));
       fireEvent.click(screen.getByText('Lender agrees'));
-      fireEvent.click(screen.getByText('Start listening →'));
       act(() => {
         vi.advanceTimersByTime(10);
       });
 
-      // 3. Continuous listening started
       const continuousRec = recInstances.at(-1);
       expect(continuousRec.continuous).toBe(true);
 
@@ -93,10 +90,9 @@ describe('Voice-First Conversation Flow (Mandatory Zero-Typing Acceptance Test)'
       emitSpeech("I'll return the money in six months.");
       emitSpeech("That's fine.");
 
-      // Finish initial discussion -> Vachan asks verbally about interest
-      fireEvent.click(screen.getByText('Done talking →'));
+      // Natural pause (2.6s) auto-advances without tapping any button -> Vachan asks about interest!
       act(() => {
-        vi.advanceTimersByTime(10);
+        vi.advanceTimersByTime(2650);
       });
       expect(spokenPrompts.at(-1)).toContain('extra interest');
 
@@ -110,7 +106,7 @@ describe('Voice-First Conversation Flow (Mandatory Zero-Typing Acceptance Test)'
 
       // Confirm summary by voice -> Borrower handoff
       emitSpeech('yes');
-      expect(screen.getByText('Pass the phone to Suresh.')).toBeDefined();
+      expect(screen.getByText('I am Suresh')).toBeDefined();
 
       // Physical handoff tap -> Spoken comprehension check
       fireEvent.click(screen.getByText('I am Suresh'));
@@ -125,7 +121,7 @@ describe('Voice-First Conversation Flow (Mandatory Zero-Typing Acceptance Test)'
 
       // Borrower speaks "yes" -> Lender handoff
       emitSpeech('yes');
-      expect(screen.getByText('Pass the phone to Ramesh.')).toBeDefined();
+      expect(screen.getByText('I am Ramesh')).toBeDefined();
 
       // Lender physical handoff tap -> Lender spoken confirmation
       fireEvent.click(screen.getByText('I am Ramesh'));
@@ -146,6 +142,31 @@ describe('Voice-First Conversation Flow (Mandatory Zero-Typing Acceptance Test)'
       (window as any).SpeechRecognition = origRec;
       Object.defineProperty(window, 'speechSynthesis', { value: origSynth, configurable: true });
       (window as any).SpeechSynthesisUtterance = origUtter;
+    }
+  });
+
+  it('explains Firefox speech-recognition limitation clearly and offers Chrome tip + typed fallback', () => {
+    const origRec = (window as any).SpeechRecognition;
+    const origWebkit = (window as any).webkitSpeechRecognition;
+    const origUA = navigator.userAgent;
+
+    delete (window as any).SpeechRecognition;
+    delete (window as any).webkitSpeechRecognition;
+    Object.defineProperty(window, 'isSecureContext', { value: true, configurable: true });
+    Object.defineProperty(navigator, 'userAgent', {
+      value: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:132.0) Gecko/20100101 Firefox/132.0',
+      configurable: true,
+    });
+
+    try {
+      render(<App />);
+      fireEvent.click(screen.getByRole('button', { name: 'Start a conversation' }));
+      expect(screen.getByText(/Firefox disables speech recognition by default/i)).toBeDefined();
+      expect(screen.getByText('Switch to typing →')).toBeDefined();
+    } finally {
+      (window as any).SpeechRecognition = origRec;
+      (window as any).webkitSpeechRecognition = origWebkit;
+      Object.defineProperty(navigator, 'userAgent', { value: origUA, configurable: true });
     }
   });
 });

@@ -1042,3 +1042,110 @@
   color: var(--color-ink);
   line-height: 1.5;
 }
+
+/* Single-Screen Central Conversation Layout */
+.vachan-central-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 20px;
+  padding: 28px 20px;
+}
+
+.vachan-central-orb-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.vachan-central-orb {
+  width: 96px;
+  height: 96px;
+  min-width: 96px;
+  min-height: 96px;
+  border-radius: 50%;
+  border: 3px solid var(--color-primary);
+  background: var(--color-surface);
+  color: var(--color-primary);
+  font-size: 2.2rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.35s ease, background-color 0.35s ease;
+}
+
+.vachan-central-orb.state-listening {
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+  box-shadow: 0 0 0 10px rgba(37, 75, 59, 0.18);
+  animation: vachan-orb-breathe 1.6s ease-in-out infinite;
+}
+
+.vachan-central-orb.state-speaking {
+  background: var(--color-soft);
+  box-shadow: 0 0 0 8px var(--color-accent-soft);
+  animation: vachan-orb-breathe 1.8s ease-in-out infinite;
+}
+
+.vachan-central-orb.state-unavailable {
+  background: var(--color-soft);
+  border-color: var(--color-card-border);
+  color: var(--color-ink-muted);
+}
+
+.vachan-orb-status {
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+  color: var(--color-primary);
+}
+
+.vachan-central-prompt {
+  font-size: var(--font-size-xl);
+  line-height: 1.4;
+  color: var(--color-ink);
+  max-width: 520px;
+}
+
+.vachan-understood-chips {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
+.vachan-chip {
+  padding: 6px 12px;
+  border-radius: var(--radius-pill);
+  background: var(--color-soft);
+  border: 1px solid var(--color-card-border);
+  color: var(--color-ink);
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+}
+
+.vachan-consent-checks {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  gap: 10px;
+}
+
+.vachan-total-highlight {
+  font-size: var(--font-size-2xl);
+  font-weight: 700;
+  color: var(--color-primary);
+}
+
+.vachan-quiet-tools {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.vachan-fallback-drawer {
+  margin-top: 12px;
+}
