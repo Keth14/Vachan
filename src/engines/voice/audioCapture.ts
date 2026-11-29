@@ -22,6 +22,7 @@ export function captureAudio(win: any, opts: Options): CaptureHandle {
   let monitor: ReturnType<typeof setInterval> | undefined;
   let deadline: ReturnType<typeof setTimeout> | undefined;
   let requestDeadline: ReturnType<typeof setTimeout> | undefined;
+  let permissionDeadline: ReturnType<typeof setTimeout> | undefined;
   let settled = false;
   let finishing = false;
   let chunks: Blob[] = [];
@@ -44,6 +45,7 @@ export function captureAudio(win: any, opts: Options): CaptureHandle {
     settled = true;
     abort.abort();
     if (requestDeadline) clearTimeout(requestDeadline);
+    if (permissionDeadline) clearTimeout(permissionDeadline);
     if (recorder && recorder.state !== 'inactive') {
       recorder.onstop = null;
       try { recorder.stop(); } catch {}
@@ -60,9 +62,11 @@ export function captureAudio(win: any, opts: Options): CaptureHandle {
   };
   const cancel = () => fail('Capture cancelled');
 
+  permissionDeadline = setTimeout(() => fail('Microphone permission request timed out'), 20000);
   void (async () => {
     try {
       const input: MediaStream = await win.navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
+      if (permissionDeadline) clearTimeout(permissionDeadline);
       if (settled) { input.getTracks().forEach(t => t.stop()); return; }
       stream = input;
       const Ctor = win.MediaRecorder as typeof MediaRecorder;

@@ -208,6 +208,7 @@ export class VoiceController {
   handleOrbTap(context: VoiceContextBinding): void {
     if (this.disposed) return;
 
+    if (this.transcriptionEnabled && this.state === 'thinking') return;
     if (this.state === 'speaking') {
       this.generationToken++;
       this.cancelSynthesisOnly();
