@@ -24,13 +24,13 @@ describe('Home Screen and UI Interaction (Task 3)', () => {
     expect(screen.getByText('3. वचन सत्यापित करें')).toBeDefined();
   });
 
-  it('navigates to Demo placeholder screen and back to home', () => {
+  it('navigates to Demo screen and back to home', () => {
     render(<App />);
 
     const demoBtn = screen.getByText('2. Experience Vachan');
     fireEvent.click(demoBtn);
 
-    expect(screen.getByText('Pass 4 (Planned)')).toBeDefined();
+    expect(screen.getByText('Experience Vachan (customize sample terms)')).toBeDefined();
     expect(screen.getByText('← Back to Home')).toBeDefined();
 
     const backBtn = screen.getByText('← Back to Home');

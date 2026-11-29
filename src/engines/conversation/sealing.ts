@@ -86,10 +86,14 @@ export function sealReviewedAgreement(
 
     const isHi = state.language === 'hi-IN';
 
+    if (state.mode !== 'live' && state.mode !== 'demo') {
+      return { ok: false, error: 'Invalid session mode' };
+    }
+
     const record: AgreementRecord = {
       schema: 'vachan.agreement/0.1',
       agreementId,
-      mode: 'live',
+      mode: state.mode,
       createdAt,
       language: state.language,
       inputMode: state.inputMode,
@@ -123,8 +127,12 @@ export function sealReviewedAgreement(
 
     // Ephemeral session-only P-256 key pair; privateKey is never persisted or returned
     const keyPair = generateKeyPair();
-    const pkg = buildPackage(record, keyPair.privateKey);
-    keyPair.privateKey.fill(0);
+    let pkg: ExportPackage;
+    try {
+      pkg = buildPackage(record, keyPair.privateKey);
+    } finally {
+      keyPair.privateKey.fill(0);
+    }
 
     // Self-verify via independent verifyPackage before exposing
     const verifyRes = verifyPackage(JSON.stringify(pkg));

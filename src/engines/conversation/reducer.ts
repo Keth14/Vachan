@@ -49,11 +49,19 @@ export function normalizeAndValidateName(
   return { valid: true, normalized };
 }
 
-export function createInitialState(language: 'hi-IN' | 'en-IN' = 'en-IN'): AgreementState {
+export function createInitialState(
+  language: 'hi-IN' | 'en-IN' = 'en-IN',
+  mode: 'live' | 'demo' = 'live'
+): AgreementState {
   return {
     step: 'HOME',
+    mode,
     language,
     inputMode: 'typed',
+    usedInputs: {
+      typed: false,
+      voice: false,
+    },
     consent: {
       borrowerConsented: false,
       lenderConsented: false,
@@ -234,15 +242,74 @@ function applyStructuredFieldValue(
   return { ok: false, error: 'Unknown field' };
 }
 
+function recordInputProvenance(
+  usedInputs: { typed: boolean; voice: boolean },
+  via?: 'typed' | 'voice' | 'tap'
+): { usedInputs: { typed: boolean; voice: boolean }; inputMode: 'typed' | 'voice' | 'mixed' } {
+  const next = {
+    typed: usedInputs.typed || via === 'typed' || via === 'tap',
+    voice: usedInputs.voice || via === 'voice',
+  };
+  let inputMode: 'typed' | 'voice' | 'mixed' = 'typed';
+  if (next.voice && next.typed) inputMode = 'mixed';
+  else if (next.voice) inputMode = 'voice';
+  return { usedInputs: next, inputMode };
+}
+
 export function conversationReducer(
   state: AgreementState,
   action: ConversationAction
 ): AgreementState {
-  // Language switch is permitted in any non-sealed/non-sealing state
+  // Language switch safety (Pass 4 §8):
+  // - Blocked during SEALING / SEALED
+  // - At REVIEW or later unsealed stages: clears comprehension & both confirmations, bumps reviewRevision, returns to REVIEW
   if (action.type === 'SET_LANGUAGE') {
     if (state.step === 'SEALING' || state.step === 'SEALED') {
       return invalidTransition(state, 'Cannot change language during or after sealing');
     }
+    if (state.language === action.language) {
+      return state;
+    }
+
+    const postReviewSteps = [
+      'REVIEW',
+      'HANDOFF_BORROWER',
+      'COMPREHENSION',
+      'CONFIRM_BORROWER',
+      'HANDOFF_LENDER',
+      'CONFIRM_LENDER',
+      'REJECTED',
+    ];
+
+    if (postReviewSteps.includes(state.step) && state.disbursementStatus) {
+      const newRevision = state.reviewRevision + 1;
+      const snapRes = buildReviewSnapshot(
+        newRevision,
+        state.parties.lenderName,
+        state.parties.borrowerName,
+        state.acceptedTerms,
+        state.disbursementStatus
+      );
+      return {
+        ...state,
+        language: action.language,
+        step: 'REVIEW',
+        reviewRevision: newRevision,
+        reviewSnapshot: snapRes.overflow ? undefined : snapRes.snapshot,
+        overflowError: snapRes.overflow,
+        comprehension: { attempts: 0 },
+        confirmations: {
+          borrower: undefined,
+          lender: undefined,
+          borrowerUnclearAttempts: 0,
+          lenderUnclearAttempts: 0,
+        },
+        rejectionSource: undefined,
+        sealingError: undefined,
+        lastError: undefined,
+      };
+    }
+
     return {
       ...state,
       language: action.language,
@@ -259,7 +326,7 @@ export function conversationReducer(
       return invalidTransition(state, 'Cannot cancel an agreement that is sealing or already sealed');
     }
     return {
-      ...createInitialState(state.language),
+      ...createInitialState(state.language, state.mode),
       step: 'CANCELLED',
     };
   }
@@ -270,8 +337,24 @@ export function conversationReducer(
         return invalidTransition(state, 'Agreement already in progress');
       }
       return {
-        ...createInitialState(state.language),
+        ...createInitialState(state.language, action.mode ?? 'live'),
         step: 'CONSENT',
+      };
+    }
+
+    case 'START_RECOVERY_CONSENT': {
+      return {
+        ...createInitialState(action.language, 'live'),
+        step: 'CONSENT',
+        isRecoveringDraft: true,
+        inputMode: action.inputMode,
+        usedInputs: {
+          typed: action.inputMode === 'typed' || action.inputMode === 'mixed',
+          voice: action.inputMode === 'voice' || action.inputMode === 'mixed',
+        },
+        parties: action.parties,
+        acceptedTerms: action.acceptedTerms,
+        disbursementStatus: action.disbursementStatus,
       };
     }
 
@@ -304,10 +387,49 @@ export function conversationReducer(
       if (!state.consent.borrowerConsented || !state.consent.lenderConsented) {
         return invalidTransition(state, 'Both participants must consent separately before continuing');
       }
+
+      if (state.isRecoveringDraft) {
+        const lValid = normalizeAndValidateName(state.parties.lenderName).valid;
+        const bValid = normalizeAndValidateName(state.parties.borrowerName).valid;
+        if (!lValid || !bValid) {
+          return { ...state, step: 'PARTIES', isRecoveringDraft: false, lastError: undefined };
+        }
+        const missing = getNextMissingField(state.acceptedTerms);
+        if (missing) {
+          return {
+            ...state,
+            step: 'CLARIFY',
+            clarifyField: missing,
+            isRecoveringDraft: false,
+            lastError: undefined,
+          };
+        }
+        if (!state.disbursementStatus) {
+          return { ...state, step: 'DISBURSEMENT', isRecoveringDraft: false, lastError: undefined };
+        }
+        const newRevision = state.reviewRevision + 1;
+        const snapRes = buildReviewSnapshot(
+          newRevision,
+          state.parties.lenderName,
+          state.parties.borrowerName,
+          state.acceptedTerms,
+          state.disbursementStatus
+        );
+        return {
+          ...state,
+          step: 'REVIEW',
+          isRecoveringDraft: false,
+          reviewRevision: newRevision,
+          reviewSnapshot: snapRes.overflow ? undefined : snapRes.snapshot,
+          overflowError: snapRes.overflow,
+          lastError: undefined,
+        };
+      }
+
       return {
         ...state,
         step: 'PARTIES',
-        inputMode: action.inputMode ?? 'typed',
+        inputMode: action.inputMode ?? state.inputMode,
         lastError: undefined,
       };
     }
@@ -403,10 +525,12 @@ export function conversationReducer(
         updated.method = 'none';
       }
 
+      const prov = recordInputProvenance(state.usedInputs, action.via ?? 'typed');
       const nextMissing = getNextMissingField(updated);
       if (!nextMissing) {
         return {
           ...state,
+          ...prov,
           acceptedTerms: updated,
           step: 'DISBURSEMENT',
           lastError: undefined,
@@ -421,6 +545,7 @@ export function conversationReducer(
 
       return {
         ...state,
+        ...prov,
         acceptedTerms: updated,
         step: 'CLARIFY',
         clarifyField: nextMissing,
@@ -506,10 +631,12 @@ export function conversationReducer(
         };
       }
 
+      const prov = recordInputProvenance(state.usedInputs, action.via ?? 'typed');
       const nextMissing = getNextMissingField(updated);
       if (!nextMissing) {
         return {
           ...state,
+          ...prov,
           acceptedTerms: updated,
           step: 'DISBURSEMENT',
           clarifyField: undefined,
@@ -520,6 +647,7 @@ export function conversationReducer(
 
       return {
         ...state,
+        ...prov,
         acceptedTerms: updated,
         clarifyField: nextMissing,
         lastError: undefined,
@@ -535,10 +663,12 @@ export function conversationReducer(
       if (!res.ok) {
         return invalidTransition(state, res.error);
       }
+      const prov = recordInputProvenance(state.usedInputs, 'typed');
       const nextMissing = getNextMissingField(res.updated);
       if (!nextMissing) {
         return {
           ...state,
+          ...prov,
           acceptedTerms: res.updated,
           pendingConflict: undefined,
           step: 'DISBURSEMENT',
@@ -549,6 +679,7 @@ export function conversationReducer(
       }
       return {
         ...state,
+        ...prov,
         acceptedTerms: res.updated,
         pendingConflict: undefined,
         clarifyField: nextMissing,
@@ -860,8 +991,10 @@ export function conversationReducer(
       }
 
       if (action.decision === 'tap_agree') {
+        const prov = recordInputProvenance(state.usedInputs, action.via);
         return {
           ...state,
+          ...prov,
           step: 'HANDOFF_LENDER',
           confirmations: {
             ...state.confirmations,
@@ -879,8 +1012,10 @@ export function conversationReducer(
       // Utterance path (strict consent classifier SPEC 8.4)
       const consent = interpretConsent(action.text ?? '');
       if (consent.intent === 'yes') {
+        const prov = recordInputProvenance(state.usedInputs, action.via);
         return {
           ...state,
+          ...prov,
           step: 'HANDOFF_LENDER',
           confirmations: {
             ...state.confirmations,
@@ -960,8 +1095,10 @@ export function conversationReducer(
       }
 
       if (finalIntent === 'yes') {
+        const prov = recordInputProvenance(state.usedInputs, action.via);
         return {
           ...state,
+          ...prov,
           confirmations: {
             ...state.confirmations,
             lender: {

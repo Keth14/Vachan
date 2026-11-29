@@ -554,3 +554,58 @@ Claude independently reproduced all 317 passing tests on commit `858c92de0c7e39d
 - **Pending Linguistic Review (U8):** Hindi draft strings in `src/engines/conversation/strings.ts` remain subject to native-speaker validation.
 
 
+
+---
+
+## 13. Pass 4: Voice Integration, Speech Synthesis, Draft Recovery & Simulated Demo Mode
+
+### A. Architecture & Modules Added
+- **Voice Engine (`src/engines/voice/`):**
+  - `capabilities.ts`: Secure-origin detection (`isSecureContext` + `localhost`/`127.0.0.1`), `SpeechRecognition` / `webkitSpeechRecognition` detection, `speechSynthesis` detection, and `findMatchingVoice` (`hi-IN` / `en-IN` exact and prefix matching).
+  - `voiceController.ts`: Stateful tap-to-speak controller (`idle | listening | thinking | speaking | error | unavailable`) with generation-token + context binding (`invalidateContext()` on step, clarify field, revision, or language change), mutual exclusion between recognition and synthesis, bounded timeouts (`15s` recognition, `12s` TTS), `voiceschanged` handling, and once-per-language missing-voice notices.
+- **Voice UI (`src/components/voice/`):**
+  - `VoiceOrb.tsx`: Accessible tap-to-speak orb (`>= 56px` touch target, `aria-live="polite"`, reduced-motion CSS support).
+  - `TranscriptReview.tsx`: Live interim display + editable review box with **Use this** (`'voice'` provenance if unedited) and **Fix** (`'typed'` provenance if edited) and **Discard**.
+- **Draft Persistence (`src/engines/draft/draft.ts`):**
+  - `DRAFT_STORAGE_KEY = 'vachan.draft.v1'`, `DRAFT_TTL_MS = 24h`, strict `DraftSchema` (enforcing zero-interest invariants), pure `resumeTarget(draft)` (`PARTIES -> CLARIFY -> DISBURSEMENT -> REVIEW`), live-mode-only `saveDraft` / `loadValidDraft` / `clearDraft`.
+  - Resuming from Home (`pendingDraft` banner) dispatches `START_RECOVERY_CONSENT` so both participants must re-consent before continuing to `resumeTarget`.
+- **Simulated Demo Mode (`src/engines/demo/demoScript.ts`, `src/components/demo/DemoFlow.tsx`):**
+  - Supports **2. Experience Vachan** and `/?demo=1`.
+  - Judge-editable setup form (`Test Lender`, `Test Borrower`, `₹17,850`, `1.75%`, `7 months` default) driving the real parser, finance engine, reducer, and ECDSA P-256 sealing with `mode: 'demo'`.
+  - Nonzero rates omit the period in the initial utterance to demonstrate missing-period clarification (`CLARIFY` -> `ratePeriod`).
+  - Pause/Continue, Next step, Restart, and Exit to Home with full timer cleanup and zero `localStorage` access.
+
+### B. Automated Test & Coverage Results
+- **Typecheck:** `tsc --noEmit` exited `0` (0 errors).
+- **Production Build:** `vite build` succeeded (`850ms` local, `1.40s` in Docker; `dist/assets/index-1fHANQ0d.js` 459.67 kB).
+- **Automated Tests:** **382 / 382 passed** across **22 test files** (including `tests/draft/draft.test.ts`, `tests/voice/voiceController.test.ts`, `tests/components/DemoFlow.test.tsx`, `tests/components/VoiceIntegration.test.tsx`).
+- **Overall Engine Statement Coverage:** **90.13%** (Functions: **98.18%**, Lines: **90.13%**).
+
+### C. Docker & Headless Chrome E2E Verification (`http://127.0.0.1:3000`)
+- **Container Status:** `vachan-app` running and `healthy` on port `3000` with `Permissions-Policy: microphone=(self)` and strict CSP.
+- **Browser E2E (Headless Chrome CDP, `360x780` & `1280x900`):**
+  - Verified draft persistence & recovery across full page reload (`Ramesh` / `Suresh`, `₹10,000` 2% monthly simple 6 months -> reload -> `Unfinished agreement draft found` -> `Resume draft` -> re-consent -> `STEP 4` disbursement).
+  - Verified `/?demo=1` direct entry -> simulated walkthrough (`₹17,850`, `1.75%` monthly, `7 months` -> `₹20,036.63` total) -> ECDSA P-256 sealed demo record -> independent verification (`Simulated / Demo record`, `Integrity verified.`) -> tamper demo (`E_HASH_MISMATCH`).
+  - **Console / Page / CSP Errors:** `0` | **Horizontal Overflow (`360px` & `1280px`):** `false` (`overflow360Ok: true`, `overflow1280Ok: true`).
+  - **Screenshots:** `screenshots/pass4-home-360px.png`, `screenshots/pass4-draft-banner.png`, `screenshots/pass4-demo-sealed.png`.
+
+### D. Acceptance Criteria Status (Pass 4 Scope: V1–V8, S14, X7)
+
+| ID | Criterion | Status | Evidence |
+|---|---|---|---|
+| **V1** | Real microphone voice recognition on Android Chrome & Desktop Chrome (`hi-IN`, `en-IN`) | **Pending manual real-device verification** | Browser speech APIs are verified via mocked unit tests (`voiceController.test.ts`); real acoustic microphone recognition requires manual testing by the founder on physical Chrome devices. |
+| **V2** | Secure-origin & capability detection with graceful typed fallback | **Verified** | `src/engines/voice/capabilities.ts`, `ConsentView.tsx`, `VoiceOrb.tsx` |
+| **V3** | Tap-to-speak turn-taking & recognition/synthesis mutual exclusion | **Verified** | `tests/voice/voiceController.test.ts` (8 tests) |
+| **V4** | Editable transcript review (`Use this` / `Fix`) with provenance tracking (`voice`/`typed`/`mixed`) | **Verified** | `TranscriptReview.tsx`, `tests/components/VoiceIntegration.test.tsx` |
+| **V5** | Context invalidation (`invalidateContext`) discards stale voice results on step/field/revision/language change | **Verified** | `tests/voice/voiceController.test.ts` & `AgreementFlow.tsx` |
+| **V6** | Language switch at `REVIEW`/`SIGN` resets comprehension & confirmations and increments `reviewRevision` | **Verified** | `tests/components/VoiceIntegration.test.tsx` & `reducer.ts` |
+| **V7** | Simulated demo mode (`Experience Vachan` & `?demo=1`) uses real engines and marks `mode: 'demo'` | **Verified** | `tests/components/DemoFlow.test.tsx` (4 tests) & live Chrome CDP E2E |
+| **V8** | Speech synthesis (`Read prompt aloud`, Normal/Slow, missing-voice notice) | **Verified (Mocked)** | `tests/voice/voiceController.test.ts` & `AgreementFlow.tsx` |
+| **S14** | `localStorage` draft persistence (`vachan.draft.v1`, 24h TTL) & `resumeTarget` with mandatory re-consent | **Verified** | `tests/draft/draft.test.ts` (7 tests) & live Chrome CDP E2E |
+| **X7** | Demo mode never touches `localStorage` | **Verified** | `tests/components/DemoFlow.test.tsx` & `AgreementFlow.tsx` |
+
+### E. Manual Real-Device Verification Instructions for Founder (`V1`)
+1. Open `https://<your-https-host>` or `http://localhost:3000` in **Desktop Chrome** and **Android Chrome** (note: `http://<LAN-IP>:3000` is treated as an insecure origin by Chrome and will intentionally trigger the typed fallback).
+2. Tap **1. Make an agreement**, check both consent boxes, and tap **Use voice & continue →** (grant microphone permission when prompted).
+3. Test **Tap to speak** in **English (`en-IN`)** and **Hindi (`hi-IN`)** on Step 3 (e.g., *"das hazaar rupaye do pratishat mahina chhah mahine"*), verify the heard transcript in the review box, and confirm **Use this** vs **Fix** provenance.
+4. Test **Read prompt aloud** (`Normal` / `Slow`) and verify tapping the voice orb interrupts TTS cleanly.

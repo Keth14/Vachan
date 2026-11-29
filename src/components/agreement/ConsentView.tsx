@@ -1,6 +1,7 @@
 import React from 'react';
 import { getAppendixAStrings } from '../../engines/conversation/strings';
 import type { AgreementState, ConversationAction } from '../../engines/conversation/types';
+import { detectVoiceCapabilities } from '../../engines/voice/capabilities';
 
 interface Props {
   state: AgreementState;
@@ -12,6 +13,7 @@ export const ConsentView: React.FC<Props> = ({ state, dispatch }) => {
   const isHi = lang === 'hi';
   const appA = getAppendixAStrings(lang);
   const bothConsented = state.consent.borrowerConsented && state.consent.lenderConsented;
+  const capabilities = detectVoiceCapabilities();
 
   return (
     <section className="vachan-step-card" aria-labelledby="consent-heading">
@@ -63,16 +65,32 @@ export const ConsentView: React.FC<Props> = ({ state, dispatch }) => {
         </button>
       </div>
 
-      <p className="vachan-hint">
-        {isHi
-          ? 'आवाज़ (माइक्रोफ़ोन) समर्थन अगले चरण (Pass 4) में जुड़ेगा। अभी टाइप करके पूरा समझौता बनाया जा सकता है।'
-          : 'Typed input is active now. Voice recognition arrives in Pass 4.'}
-      </p>
+      {!capabilities.canUseRecognition && (
+        <div className="vachan-notice-banner" role="status">
+          {capabilities.unavailableReason === 'insecure_origin'
+            ? isHi
+              ? 'यह पेज सुरक्षित HTTPS या localhost पर नहीं है, इसलिए आवाज़ (माइक्रोफ़ोन) बंद है। टाइप करके आगे बढ़ें।'
+              : 'Voice input is unavailable on plain HTTP non-localhost origins. Typed mode is ready.'
+            : isHi
+              ? 'इस ब्राउज़र में स्पीच रिकग्निशन उपलब्ध नहीं है। टाइप करके पूरा समझौता बनाया जा सकता है।'
+              : 'Speech recognition is not supported in this browser. Typed mode is ready.'}
+        </div>
+      )}
 
       <div className="vachan-step-actions">
+        {capabilities.canUseRecognition && (
+          <button
+            type="button"
+            className="vachan-primary-btn"
+            disabled={!bothConsented}
+            onClick={() => dispatch({ type: 'PROCEED_FROM_CONSENT', inputMode: 'voice' })}
+          >
+            {isHi ? 'आवाज़ से आगे बढ़ें (Use voice) →' : 'Use voice & continue →'}
+          </button>
+        )}
         <button
           type="button"
-          className="vachan-primary-btn"
+          className={capabilities.canUseRecognition ? 'vachan-secondary-btn' : 'vachan-primary-btn'}
           disabled={!bothConsented}
           onClick={() => dispatch({ type: 'PROCEED_FROM_CONSENT', inputMode: 'typed' })}
         >

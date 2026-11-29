@@ -82,8 +82,14 @@ export interface PendingConflict {
 
 export interface AgreementState {
   step: ConversationStep;
+  mode: 'live' | 'demo';
   language: 'hi-IN' | 'en-IN';
   inputMode: 'typed' | 'voice' | 'mixed';
+  usedInputs: {
+    typed: boolean;
+    voice: boolean;
+  };
+  isRecoveringDraft?: boolean;
   consent: {
     borrowerConsented: boolean;
     lenderConsented: boolean;
@@ -120,7 +126,15 @@ export interface AgreementState {
 }
 
 export type ConversationAction =
-  | { type: 'START_AGREEMENT' }
+  | { type: 'START_AGREEMENT'; mode?: 'live' | 'demo' }
+  | {
+      type: 'START_RECOVERY_CONSENT';
+      parties: { lenderName: string; borrowerName: string };
+      acceptedTerms: DraftTerms;
+      disbursementStatus?: DisbursementStatus;
+      language: 'hi-IN' | 'en-IN';
+      inputMode: 'typed' | 'voice' | 'mixed';
+    }
   | { type: 'SET_LANGUAGE'; language: 'hi-IN' | 'en-IN' }
   | { type: 'CONSENT_BORROWER' }
   | { type: 'CONSENT_LENDER' }

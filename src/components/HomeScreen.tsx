@@ -1,13 +1,24 @@
 import React from 'react';
+import type { PersistedDraft } from '../engines/draft/draft';
+import { formatINR } from '../engines/conversation/formatting';
 
 export type ScreenId = 'home' | 'create' | 'demo' | 'verify';
 
 interface HomeScreenProps {
   language: 'hi' | 'en';
   onNavigate: (screen: ScreenId) => void;
+  pendingDraft?: PersistedDraft | null;
+  onResumeDraft?: () => void;
+  onDiscardDraft?: () => void;
 }
 
-export const HomeScreen: React.FC<HomeScreenProps> = ({ language, onNavigate }) => {
+export const HomeScreen: React.FC<HomeScreenProps> = ({
+  language,
+  onNavigate,
+  pendingDraft,
+  onResumeDraft,
+  onDiscardDraft,
+}) => {
   const isHi = language === 'hi';
 
   const strings = {
@@ -37,7 +48,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ language, onNavigate }) 
           : 'Check any exported agreement JSON for tampering without needing an account.',
       },
     },
-    badge: isHi ? 'चरण १: सुरक्षा एवं विश्वास ढाँचा' : 'Pass 1: Trust & Finance Foundation',
+    badge: isHi ? 'वचन v0.1' : 'Vachan v0.1',
     disclaimer: isHi
       ? 'वचन कानूनी सलाह नहीं है। नाम स्वयं घोषित हैं और सत्यापित नहीं हैं।'
       : 'Vachan is a record of what was spoken. Names are self-declared. Not legal advice.',
@@ -45,6 +56,36 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ language, onNavigate }) 
 
   return (
     <main className="vachan-home">
+      {pendingDraft && (
+        <section className="vachan-draft-banner" aria-label={isHi ? 'अधूरा मसौदा' : 'Saved draft'}>
+          <div className="vachan-draft-info">
+            <strong>
+              {isHi ? 'अधूरा वचन मसौदा मिला' : 'Unfinished agreement draft found'}
+            </strong>
+            <p className="vachan-subtext">
+              {pendingDraft.parties.lenderName && pendingDraft.parties.borrowerName
+                ? `${pendingDraft.parties.lenderName} → ${pendingDraft.parties.borrowerName}`
+                : isHi ? 'पक्षों के नाम दर्ज किए जा रहे थे' : 'Participant setup in progress'}
+              {pendingDraft.acceptedTerms.principalPaise !== undefined
+                ? ` · ${formatINR(pendingDraft.acceptedTerms.principalPaise)}`
+                : ''}
+            </p>
+            <p className="vachan-subtext">
+              {isHi
+                ? 'यह मसौदा इस ब्राउज़र में बिना एन्क्रिप्शन के सहेजा गया है (24 घंटे में समाप्त होगा)।'
+                : 'Stored unencrypted in this browser (expires after 24 hours). Both participants must consent again to resume.'}
+            </p>
+          </div>
+          <div className="vachan-secondary-row">
+            <button type="button" className="vachan-primary-btn" onClick={onResumeDraft}>
+              {isHi ? 'जारी रखें (Resume)' : 'Resume draft'}
+            </button>
+            <button type="button" className="vachan-link-btn danger" onClick={onDiscardDraft}>
+              {isHi ? 'हटाएँ (Discard)' : 'Discard draft'}
+            </button>
+          </div>
+        </section>
+      )}
       <div className="vachan-hero">
         <div className="vachan-badge" aria-label={strings.badge}>
           {strings.badge}

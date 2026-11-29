@@ -1,0 +1,210 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen, fireEvent } from '@testing-library/react';
+import { VoiceOrb } from '../../src/components/voice/VoiceOrb';
+import { TranscriptReview } from '../../src/components/voice/TranscriptReview';
+import { HomeScreen } from '../../src/components/HomeScreen';
+import {
+  conversationReducer,
+  createInitialState,
+} from '../../src/engines/conversation/reducer';
+import { PersistedDraft } from '../../src/engines/draft/draft';
+
+describe('VoiceOrb component', () => {
+  it('renders states and handles tap', () => {
+    const onTap = vi.fn();
+    const { rerender } = render(
+      <VoiceOrb orbState="idle" language="en" onTap={onTap} />,
+    );
+    const btn = screen.getByRole('button');
+    expect(btn.hasAttribute('disabled')).toBe(false);
+    fireEvent.click(btn);
+    expect(onTap).toHaveBeenCalledTimes(1);
+
+    rerender(<VoiceOrb orbState="listening" language="en" onTap={onTap} />);
+    expect(screen.getByText('Listening — tap to stop')).toBeDefined();
+
+    rerender(<VoiceOrb orbState="speaking" language="en" onTap={onTap} />);
+    expect(screen.getByText('Speaking — tap to interrupt')).toBeDefined();
+
+    rerender(<VoiceOrb orbState="unavailable" language="en" onTap={onTap} />);
+    expect(screen.getByRole('button').hasAttribute('disabled')).toBe(true);
+    expect(screen.getByText('Microphone unavailable — use typing')).toBeDefined();
+  });
+});
+
+describe('TranscriptReview component', () => {
+  it('displays interim text when listening', () => {
+    render(
+      <TranscriptReview
+        language="en"
+        interimText="ten thousand"
+        finalTranscript={null}
+        onAccept={vi.fn()}
+        onDiscard={vi.fn()}
+      />,
+    );
+    expect(screen.getByText('ten thousand')).toBeDefined();
+  });
+
+  it('preserves voice provenance when unedited and typed provenance when edited', () => {
+    const onAccept = vi.fn();
+    const onDiscard = vi.fn();
+    const { rerender } = render(
+      <TranscriptReview
+        language="en"
+        interimText=""
+        finalTranscript="10000 rupees 2 percent per month 6 months"
+        onAccept={onAccept}
+        onDiscard={onDiscard}
+      />,
+    );
+
+    fireEvent.click(screen.getByText('Use this'));
+    expect(onAccept).toHaveBeenCalledWith(
+      '10000 rupees 2 percent per month 6 months',
+      'voice',
+    );
+
+    onAccept.mockClear();
+    rerender(
+      <TranscriptReview
+        language="en"
+        interimText=""
+        finalTranscript="10000 rupees"
+        onAccept={onAccept}
+        onDiscard={onDiscard}
+      />,
+    );
+
+    fireEvent.click(screen.getByText('Fix'));
+    const input = screen.getByLabelText('What was heard (review or edit):');
+    fireEvent.change(input, { target: { value: '12000 rupees' } });
+    fireEvent.click(screen.getByText('Use this'));
+    expect(onAccept).toHaveBeenCalledWith('12000 rupees', 'typed');
+
+    fireEvent.click(screen.getByText('Discard'));
+    expect(onDiscard).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('HomeScreen draft recovery banner', () => {
+  it('shows draft banner and calls resume/discard handlers', () => {
+    const draft: PersistedDraft = {
+      schema: 'vachan.draft.v1',
+      mode: 'live',
+      savedAtMs: Date.now(),
+      language: 'en-IN',
+      step: 'REVIEW',
+      acceptedTerms: {
+        principalPaise: 1000000,
+        rateBps: 200,
+        ratePeriod: 'month',
+        method: 'simple',
+        durationMonths: 6,
+      },
+      parties: {
+        lenderName: 'Ramesh',
+        borrowerName: 'Suresh',
+      },
+      disbursementStatus: 'received_in_full',
+      inputMode: 'typed',
+    };
+
+    const onResumeDraft = vi.fn();
+    const onDiscardDraft = vi.fn();
+
+    render(
+      <HomeScreen
+        language="en"
+        onNavigate={vi.fn()}
+        pendingDraft={draft}
+        onResumeDraft={onResumeDraft}
+        onDiscardDraft={onDiscardDraft}
+      />,
+    );
+
+    expect(screen.getByText('Unfinished agreement draft found')).toBeDefined();
+    fireEvent.click(screen.getByText('Resume draft'));
+    expect(onResumeDraft).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByText('Discard draft'));
+    expect(onDiscardDraft).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('Conversation reducer Pass 4 provenance and language reset', () => {
+  beforeEach(() => {
+    // fresh state per test
+  });
+
+  it('tracks voice and mixed inputMode provenance', () => {
+    let state = createInitialState('en-IN');
+    state = conversationReducer(state, {
+      type: 'START_AGREEMENT',
+      mode: 'live',
+    });
+    state = conversationReducer(state, { type: 'CONSENT_BORROWER' });
+    state = conversationReducer(state, { type: 'CONSENT_LENDER' });
+    state = conversationReducer(state, {
+      type: 'PROCEED_FROM_CONSENT',
+      inputMode: 'voice',
+    });
+    state = conversationReducer(state, {
+      type: 'SUBMIT_PARTIES',
+      lenderName: 'Ramesh',
+      borrowerName: 'Suresh',
+    });
+    state = conversationReducer(state, {
+      type: 'SUBMIT_COLLECT_UTTERANCE',
+      text: '10000 rupees 2 percent 6 months simple',
+      via: 'voice',
+    });
+    expect(state.inputMode).toBe('voice');
+    expect(state.step).toBe('CLARIFY');
+
+    state = conversationReducer(state, {
+      type: 'SUBMIT_CLARIFY_TEXT',
+      text: 'per month',
+      via: 'typed',
+    });
+    expect(state.inputMode).toBe('mixed');
+  });
+
+  it('resets comprehension and confirmations when language switches at REVIEW/SIGN', () => {
+    let state = createInitialState('en-IN');
+    state = conversationReducer(state, {
+      type: 'START_AGREEMENT',
+      mode: 'live',
+    });
+    state = conversationReducer(state, { type: 'CONSENT_BORROWER' });
+    state = conversationReducer(state, { type: 'CONSENT_LENDER' });
+    state = conversationReducer(state, {
+      type: 'PROCEED_FROM_CONSENT',
+      inputMode: 'typed',
+    });
+    state = conversationReducer(state, {
+      type: 'SUBMIT_PARTIES',
+      lenderName: 'Ramesh',
+      borrowerName: 'Suresh',
+    });
+    state = conversationReducer(state, {
+      type: 'SUBMIT_COLLECT_UTTERANCE',
+      text: '10000 rupees 2% per month 6 months simple',
+      via: 'typed',
+    });
+    state = conversationReducer(state, {
+      type: 'SUBMIT_DISBURSEMENT',
+      status: 'received_in_full',
+    });
+    expect(state.step).toBe('REVIEW');
+    const revBefore = state.reviewRevision;
+
+    state = conversationReducer(state, { type: 'SET_LANGUAGE', language: 'hi-IN' });
+    expect(state.language).toBe('hi-IN');
+    expect(state.step).toBe('REVIEW');
+    expect(state.reviewRevision).toBe(revBefore + 1);
+    expect(state.confirmations.borrower).toBeUndefined();
+    expect(state.confirmations.lender).toBeUndefined();
+    expect(state.comprehension.result).toBeUndefined();
+  });
+});

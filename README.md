@@ -173,3 +173,23 @@ Vachan v0.1 has been built with transparent AI collaboration:
 
 Application source code is proprietary to the Vachan team for the *India Runs on Voice* competition.
 Bundled fonts (`Noto Sans`, `Noto Sans Devanagari`) are licensed under the SIL Open Font License 1.1 (see [`LICENSE-FONTS`](./LICENSE-FONTS)).
+
+---
+
+## 9. Pass 4: Voice Recognition, Speech Synthesis, Draft Recovery & Simulated Demo Mode
+
+### Voice Capabilities & Browser Requirements
+- **Speech Recognition (`SpeechRecognition` / `webkitSpeechRecognition`)** and **Speech Synthesis (`speechSynthesis`)** are integrated in [`src/engines/voice/`](./src/engines/voice/) (`capabilities.ts`, `voiceController.ts`).
+- **Secure-context gating:** Voice input requires HTTPS or `localhost`/`127.0.0.1` (`isSecureContext`) plus `SpeechRecognition`/`webkitSpeechRecognition`. On HTTP LAN IPs, unsupported browsers (e.g., Firefox/Safari without recognition), or denied microphone permissions, Vachan displays a clear fallback notice and routes seamlessly to typed input.
+- **Tap-to-speak & Turn-taking:** Recognition and synthesis are mutually exclusive (tapping the orb cancels active TTS before listening; starting TTS stops recognition).
+- **Editable Transcript Review:** Voice transcripts are never silently auto-submitted for financial terms or yes/no consent; users review what was heard and explicitly tap **Use this** (preserving `'voice'` provenance) or **Fix** (preserving `'typed'` provenance, combining to `'mixed'` if both are used).
+
+### Draft Persistence & Recovery (`vachan.draft.v1`)
+- Live-mode progress is persisted unencrypted in `localStorage` under `vachan.draft.v1` with a 24-hour TTL (`DRAFT_TTL_MS`), validated strictly by Zod (`DraftSchema`) in [`src/engines/draft/draft.ts`](./src/engines/draft/draft.ts).
+- Resuming a draft always requires **fresh participant consent** (`START_RECOVERY_CONSENT`) before routing to `resumeTarget(draft)` (`PARTIES`, `CLARIFY`, `DISBURSEMENT`, or `REVIEW`).
+- Demo mode (`mode: 'demo'`) never reads, writes, or clears `localStorage`.
+
+### Simulated Demo Mode (`Experience Vachan` / `?demo=1`)
+- Accessible from **2. Experience Vachan** on the Home screen or directly via `/?demo=1`.
+- Allows customizing Lender, Borrower, Principal, Rate (including `0%` zero-interest), and Duration, then drives the **real** `conversationReducer`, `extractTerms`, `calculateFinance`, and ECDSA P-256 `sealAgreement` pipeline (`mode: 'demo'`).
+- Sealed demo records carry `mode: 'demo'` and display **Simulated / Demo record** in both the sealed view and the independent verifier.

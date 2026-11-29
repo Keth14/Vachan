@@ -1,0 +1,423 @@
+import {
+  detectVoiceCapabilities,
+  findMatchingVoice,
+  getSpeechRecognitionConstructor,
+  type VoiceCapabilities,
+  type VoiceUnavailableReason,
+} from './capabilities';
+import type { ClarifyField, ConversationStep } from '../conversation/types';
+
+export type VoiceOrbState =
+  | 'idle'
+  | 'listening'
+  | 'thinking'
+  | 'speaking'
+  | 'error'
+  | 'unavailable';
+
+export type ReadingSpeed = 'normal' | 'slow';
+
+export interface VoiceContextBinding {
+  sessionId: string;
+  step: ConversationStep;
+  clarifyField?: ClarifyField;
+  reviewRevision: number;
+  role?: 'borrower' | 'lender';
+  language: 'hi-IN' | 'en-IN';
+}
+
+export interface VoiceControllerCallbacks {
+  onStateChange: (state: VoiceOrbState, errorMsg?: string) => void;
+  onInterimTranscript: (text: string) => void;
+  onFinalTranscript: (text: string, context: VoiceContextBinding) => void;
+  onFallbackToTyped: (reason: VoiceUnavailableReason) => void;
+  onMissingVoiceOnce: (lang: 'hi-IN' | 'en-IN') => void;
+}
+
+export interface VoiceControllerOptions {
+  win?: any;
+  recognitionTimeoutMs?: number;
+  synthesisTimeoutMs?: number;
+  callbacks: VoiceControllerCallbacks;
+}
+
+export class VoiceController {
+  private win: any;
+  private callbacks: VoiceControllerCallbacks;
+  private capabilities: VoiceCapabilities;
+  private state: VoiceOrbState = 'idle';
+  private generationToken = 0;
+  private activeContext: VoiceContextBinding | null = null;
+  private activeRecognition: any = null;
+  private recognitionTimer: ReturnType<typeof setTimeout> | null = null;
+  private synthesisTimer: ReturnType<typeof setTimeout> | null = null;
+  private recognitionTimeoutMs: number;
+  private synthesisTimeoutMs: number;
+  private missingVoiceNotified = new Set<string>();
+  private disposed = false;
+
+  constructor(options: VoiceControllerOptions) {
+    this.win = options.win ?? (typeof window !== 'undefined' ? window : undefined);
+    this.callbacks = options.callbacks;
+    this.recognitionTimeoutMs = options.recognitionTimeoutMs ?? 12000;
+    this.synthesisTimeoutMs = options.synthesisTimeoutMs ?? 15000;
+    this.capabilities = detectVoiceCapabilities(this.win);
+
+    if (!this.capabilities.canUseRecognition) {
+      this.setState('unavailable');
+    }
+  }
+
+  getCapabilities(): VoiceCapabilities {
+    return this.capabilities;
+  }
+
+  getState(): VoiceOrbState {
+    return this.state;
+  }
+
+  private setState(next: VoiceOrbState, errorMsg?: string): void {
+    this.state = next;
+    this.callbacks.onStateChange(next, errorMsg);
+  }
+
+  private clearTimers(): void {
+    if (this.recognitionTimer) {
+      clearTimeout(this.recognitionTimer);
+      this.recognitionTimer = null;
+    }
+    if (this.synthesisTimer) {
+      clearTimeout(this.synthesisTimer);
+      this.synthesisTimer = null;
+    }
+  }
+
+  private abortRecognitionOnly(): void {
+    if (this.recognitionTimer) {
+      clearTimeout(this.recognitionTimer);
+      this.recognitionTimer = null;
+    }
+    if (this.activeRecognition) {
+      const rec = this.activeRecognition;
+      this.activeRecognition = null;
+      try {
+        rec.onresult = null;
+        rec.onerror = null;
+        rec.onend = null;
+        rec.abort?.();
+      } catch {
+        // Ignore browser abort errors
+      }
+    }
+  }
+
+  private cancelSynthesisOnly(): void {
+    if (this.synthesisTimer) {
+      clearTimeout(this.synthesisTimer);
+      this.synthesisTimer = null;
+    }
+    try {
+      this.win?.speechSynthesis?.cancel?.();
+    } catch {
+      // Ignore synthesis cancel errors
+    }
+  }
+
+  /**
+   * Invalidate all pending recognition/synthesis callbacks when step, field, role, revision, or language changes.
+   */
+  invalidateContext(): void {
+    this.generationToken++;
+    this.activeContext = null;
+    this.abortRecognitionOnly();
+    this.cancelSynthesisOnly();
+    this.clearTimers();
+    if (!this.disposed && this.state !== 'unavailable') {
+      this.setState('idle');
+    }
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    this.invalidateContext();
+  }
+
+  /**
+   * Tap handler for the Voice Orb:
+   * - If speaking: interrupts speech and returns to idle (never starts listening silently).
+   * - If listening: stops listening.
+   * - If idle/error: starts a new bounded recognition session.
+   */
+  handleOrbTap(context: VoiceContextBinding): void {
+    if (this.disposed) return;
+
+    if (this.state === 'speaking') {
+      this.generationToken++;
+      this.cancelSynthesisOnly();
+      this.setState('idle');
+      return;
+    }
+
+    if (this.state === 'listening') {
+      this.stopListening();
+      return;
+    }
+
+    if (this.state === 'unavailable') {
+      this.callbacks.onFallbackToTyped(
+        this.capabilities.unavailableReason ?? 'unsupported_browser'
+      );
+      return;
+    }
+
+    this.startListening(context);
+  }
+
+  startListening(context: VoiceContextBinding): void {
+    if (this.disposed) return;
+
+    if (!this.capabilities.canUseRecognition) {
+      this.setState('unavailable');
+      this.callbacks.onFallbackToTyped(
+        this.capabilities.unavailableReason ?? 'unsupported_browser'
+      );
+      return;
+    }
+
+    const RecCtor = getSpeechRecognitionConstructor(this.win);
+    if (!RecCtor) {
+      this.setState('unavailable');
+      this.callbacks.onFallbackToTyped('unsupported_browser');
+      return;
+    }
+
+    // Cancel any active speech or prior recognition before starting
+    this.generationToken++;
+    const myToken = this.generationToken;
+    this.abortRecognitionOnly();
+    this.cancelSynthesisOnly();
+    this.activeContext = { ...context };
+
+    let rec: any;
+    try {
+      rec = new RecCtor();
+    } catch {
+      this.setState('unavailable');
+      this.callbacks.onFallbackToTyped('recognition_unavailable');
+      return;
+    }
+
+    rec.lang = context.language;
+    rec.continuous = false;
+    rec.interimResults = true;
+    rec.maxAlternatives = 1;
+
+    let receivedFinal = false;
+
+    const isStale = () => {
+      if (this.disposed || myToken !== this.generationToken || !this.activeContext) return true;
+      return (
+        this.activeContext.sessionId !== context.sessionId ||
+        this.activeContext.step !== context.step ||
+        this.activeContext.clarifyField !== context.clarifyField ||
+        this.activeContext.reviewRevision !== context.reviewRevision ||
+        this.activeContext.role !== context.role ||
+        this.activeContext.language !== context.language
+      );
+    };
+
+    rec.onresult = (event: any) => {
+      if (isStale()) return;
+
+      let interim = '';
+      let finalText = '';
+
+      const results = event?.results;
+      if (results) {
+        for (let i = event.resultIndex ?? 0; i < results.length; i++) {
+          const r = results[i];
+          const transcript = r?.[0]?.transcript ?? '';
+          if (r?.isFinal) {
+            finalText += transcript;
+          } else {
+            interim += transcript;
+          }
+        }
+      }
+
+      if (interim.trim()) {
+        this.callbacks.onInterimTranscript(interim.trim());
+      }
+
+      if (finalText.trim()) {
+        receivedFinal = true;
+        this.abortRecognitionOnly();
+        this.setState('thinking');
+        this.callbacks.onFinalTranscript(finalText.trim(), { ...context });
+        if (myToken === this.generationToken && !this.disposed) {
+          this.setState('idle');
+        }
+      }
+    };
+
+    rec.onerror = (event: any) => {
+      if (isStale()) return;
+      this.abortRecognitionOnly();
+      const errCode = event?.error ?? 'unknown';
+
+      if (errCode === 'not-allowed' || errCode === 'service-not-allowed') {
+        this.capabilities = {
+          ...this.capabilities,
+          canUseRecognition: false,
+          unavailableReason: 'permission_denied',
+        };
+        this.setState('unavailable');
+        this.callbacks.onFallbackToTyped('permission_denied');
+        return;
+      }
+
+      if (errCode === 'audio-capture') {
+        this.capabilities = {
+          ...this.capabilities,
+          canUseRecognition: false,
+          unavailableReason: 'recognition_unavailable',
+        };
+        this.setState('unavailable');
+        this.callbacks.onFallbackToTyped('recognition_unavailable');
+        return;
+      }
+
+      if (errCode === 'no-speech' || errCode === 'aborted') {
+        this.setState('idle');
+        return;
+      }
+
+      this.setState('error', `Speech recognition error: ${errCode}`);
+    };
+
+    rec.onend = () => {
+      if (isStale()) return;
+      this.abortRecognitionOnly();
+      if (!receivedFinal && this.state === 'listening') {
+        this.setState('idle');
+      }
+    };
+
+    this.activeRecognition = rec;
+    this.setState('listening');
+
+    // Bounded recognition timeout (prevents infinite listening or silence hang)
+    this.recognitionTimer = setTimeout(() => {
+      if (isStale()) return;
+      this.abortRecognitionOnly();
+      this.setState('idle');
+    }, this.recognitionTimeoutMs);
+
+    try {
+      rec.start();
+    } catch {
+      this.abortRecognitionOnly();
+      this.setState('error', 'Could not start microphone recognition');
+    }
+  }
+
+  stopListening(): void {
+    if (this.state !== 'listening') return;
+    this.generationToken++;
+    try {
+      this.activeRecognition?.stop?.();
+    } catch {
+      // Ignore
+    }
+    this.abortRecognitionOnly();
+    this.setState('idle');
+  }
+
+  /**
+   * Speak text using browser speechSynthesis, enforcing mutual exclusion with recognition.
+   */
+  speak(
+    text: string,
+    lang: 'hi-IN' | 'en-IN',
+    speed: ReadingSpeed = 'normal'
+  ): void {
+    if (this.disposed || !text.trim()) return;
+
+    // Mutual exclusion: abort any active recognition before speaking
+    this.generationToken++;
+    const myToken = this.generationToken;
+    this.abortRecognitionOnly();
+    this.cancelSynthesisOnly();
+
+    const synth = this.win?.speechSynthesis;
+    const UtteranceCtor = this.win?.SpeechSynthesisUtterance;
+    if (!synth || !UtteranceCtor) {
+      if (!this.missingVoiceNotified.has(lang)) {
+        this.missingVoiceNotified.add(lang);
+        this.callbacks.onMissingVoiceOnce(lang);
+      }
+      if (this.state !== 'unavailable') this.setState('idle');
+      return;
+    }
+
+    const attemptSpeak = () => {
+      if (this.disposed || myToken !== this.generationToken) return;
+      const voices: SpeechSynthesisVoice[] = synth.getVoices?.() ?? [];
+      const matched = findMatchingVoice(voices, lang);
+
+      if (!matched) {
+        if (!this.missingVoiceNotified.has(lang)) {
+          this.missingVoiceNotified.add(lang);
+          this.callbacks.onMissingVoiceOnce(lang);
+        }
+        if (this.state !== 'unavailable') this.setState('idle');
+        return;
+      }
+
+      const utter = new UtteranceCtor(text);
+      utter.voice = matched;
+      utter.lang = matched.lang;
+      utter.rate = speed === 'slow' ? 0.78 : 1.0;
+
+      const finish = () => {
+        if (this.disposed || myToken !== this.generationToken) return;
+        if (this.synthesisTimer) {
+          clearTimeout(this.synthesisTimer);
+          this.synthesisTimer = null;
+        }
+        if (this.state === 'speaking') {
+          this.setState(this.capabilities.canUseRecognition ? 'idle' : 'unavailable');
+        }
+      };
+
+      utter.onend = finish;
+      utter.onerror = finish;
+
+      this.setState('speaking');
+      this.synthesisTimer = setTimeout(finish, this.synthesisTimeoutMs);
+
+      try {
+        synth.speak(utter);
+      } catch {
+        finish();
+      }
+    };
+
+    const initialVoices: SpeechSynthesisVoice[] = synth.getVoices?.() ?? [];
+    if (initialVoices.length === 0 && typeof synth.addEventListener === 'function') {
+      // Handle asynchronous voiceschanged loading
+      const onVoices = () => {
+        synth.removeEventListener?.('voiceschanged', onVoices);
+        attemptSpeak();
+      };
+      synth.addEventListener('voiceschanged', onVoices);
+      // Bounded fallback if voiceschanged never fires
+      this.synthesisTimer = setTimeout(() => {
+        synth.removeEventListener?.('voiceschanged', onVoices);
+        attemptSpeak();
+      }, 300);
+    } else {
+      attemptSpeak();
+    }
+  }
+}
