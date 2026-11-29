@@ -92,7 +92,7 @@ Vachan adheres to a strictly audited, minimal dependency allowlist with zero bac
 
 ---
 
-## 4. Implementation Status (Pass 1 vs Planned)
+## 4. Implementation Status (Passes 1–3 Implemented vs Planned)
 
 ### Completed in Pass 1 (Trust & Finance Foundation)
 
@@ -107,11 +107,21 @@ Vachan adheres to a strictly audited, minimal dependency allowlist with zero bac
 - [x] **Bundled OFL Typography:** Bundled `Noto Sans` and `Noto Sans Devanagari` WOFF2 fonts with license files. Zero external CDN requests.
 - [x] **Docker Architecture:** Multi-stage `Dockerfile`, non-root Nginx (`nginxinc/nginx-unprivileged:1.27.2-alpine`) serving port 3000, SPA fallback, strict CSP and security headers, and `docker-compose.yml`.
 
+### Completed in Pass 2 (Deterministic Language Engine)
+
+- [x] **Input Normalization & Lexicons:** NFC normalization, Devanagari digit conversion (`०–९`), Indian/international digit grouping validation, complete 0–100 English, Devanagari, and Romanized Hindi number lexicons (`dedh`, `dhai`, `sawa`, `sadhe`, `sau`, `hazaar`, `lakh`, `crore`).
+- [x] **Semantic Term Extraction & Safety Guards:** Exact `Decimal.js` number grammar, span-separated rate/saikda/duration/money extraction, missing rate period detection, unsupported unit refusal (`days`, `weeks`, calendar dates, unsupported rate intervals), and shared Unicode-aware negation safeguard (`NEGATED_VALUE`).
+- [x] **Strict Consent & Contradictions:** Whole-utterance yes/no/unclear classifier and explicit contradiction detection against existing terms.
+
+### Completed in Pass 3 (Typed Agreement Flow, Signing, Export & Verification UI)
+
+- [x] **Pure Conversation Reducer (`src/engines/conversation/`):** All 16 frozen SPEC states with revision-guarded transitions, reset invariants (clearing comprehension and both confirmations on any term/party/disbursement edit), and isolated pre-seal verification/signing.
+- [x] **Complete Typed Agreement Flow:** Dual consent taps, normalized self-declared party names, free-form collection, ordered step-by-step clarification with structured fallbacks, disbursement status before Review, Review & Reality Check (`Comparison, not agreed`), borrower & lender handoffs, borrower comprehension check (with honest outcome wording), separate confirmations, and sealing.
+- [x] **Export, Independent Verification & Tamper Demo:** Blob JSON download (`vachan-<id>.json`), fresh-session file-byte verification (`verifyPackage`), and real in-memory tamper demonstration (`E_HASH_MISMATCH`).
+
 ### Planned for Subsequent Passes
 
-- **Pass 2:** Deterministic natural speech & number parsing engine (Hindi/English), term extractor, intent classifier.
-- **Pass 3:** Conversation state machine reducer, dual confirmation workflow, borrower comprehension quiz, export file download UI, independent verification UI, interactive tamper demonstration.
-- **Pass 4:** Speech recognition (push-to-talk orb) & synthesis wrappers, typed fallback flow, unencrypted `localStorage` draft recovery, demo mode.
+- **Pass 4:** Speech recognition (push-to-talk orb) & synthesis wrappers, typed fallback flow, unencrypted `localStorage` draft recovery (`resumeTarget`), simulated demo mode (`?demo=1`).
 - **Pass 5:** Dark theme, accessibility refinements, real Android device validation.
 - **Pass 6:** Adversarial testing, end-to-end suite, final presentation materials.
 

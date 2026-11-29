@@ -497,4 +497,60 @@ Claude independently reproduced all 317 passing tests on commit `858c92de0c7e39d
 - **Statement Coverage:** **94.61%** overall (`finance`: 96.99%, `trust`: 93.66%, `language`: **94.80%**; 100% function coverage).
 - **Progression Decision:** Authorized by coordinator to proceed to **Pass 3** upon completion of these checks.
 
+---
+
+## 12. Pass 3: Conversation Reducer, Typed Agreement Flow, Export & Verification UI
+
+### A. Reducer Architecture & Public Action Contract (`src/engines/conversation/`)
+- **Pure State Machine (`reducer.ts`):** Pure `(state, action) => state` reducer implementing all 16 frozen SPEC states:
+  `HOME`, `CONSENT`, `PARTIES`, `COLLECT`, `CLARIFY`, `DISBURSEMENT`, `REVIEW`, `HANDOFF_BORROWER`, `COMPREHENSION`, `CONFIRM_BORROWER`, `HANDOFF_LENDER`, `CONFIRM_LENDER`, `SEALING`, `SEALED`, `REJECTED`, `CANCELLED`.
+- **Zero Side Effects:** No browser I/O, network requests, random IDs, direct clock reads, file downloads, DOM manipulation, or storage access inside `conversationReducer`. Timestamps (`at`) and UUIDs (`agreementId`) are injected via actions/sealing orchestrator.
+- **Discriminated Actions (`types.ts`):** `START_AGREEMENT`, `SET_LANGUAGE`, `CONSENT_BORROWER`, `CONSENT_LENDER`, `PROCEED_FROM_CONSENT`, `SUBMIT_PARTIES`, `SUBMIT_COLLECT_UTTERANCE`, `SKIP_COLLECT`, `SUBMIT_CLARIFY_TEXT`, `SUBMIT_CLARIFY_STRUCTURED`, `RESOLVE_CONFLICT`, `SUBMIT_DISBURSEMENT`, `REJECT_PARTIAL_DISBURSEMENT`, `EDIT_FROM_REVIEW`, `PROCEED_TO_BORROWER_HANDOFF`, `CONFIRM_BORROWER_HANDOFF`, `SUBMIT_COMPREHENSION`, `SKIP_COMPREHENSION`, `SUBMIT_BORROWER_CONFIRMATION`, `CONFIRM_LENDER_HANDOFF`, `SUBMIT_LENDER_CONFIRMATION`, `BEGIN_SEALING`, `SEALING_SUCCEEDED`, `SEALING_FAILED`, `RETURN_TO_REVIEW_FROM_REJECTED`, `CANCEL_AGREEMENT`, `RESET_TO_HOME`.
+- **Parser Integration Safety Rules:**
+  - Any parser error, ambiguity, negation (`NEGATED_VALUE`), unsupported unit, or contradiction blocks committing candidates from that utterance and surfaces an actionable clarification prompt.
+  - Clarifications proceed in strict order: `principal` -> `rate` -> `ratePeriod` -> `method` -> `durationMonths` (skipping `ratePeriod` and `method` only when `rateBps === 0`).
+  - After 2 unsuccessful free-text attempts for a field, the structured numeric/radio control is prominently presented.
+
+### B. Review Snapshot, Confirmation-Reset & Sealing Lifecycle
+- **Review Snapshot & Revision Guard (`reviewRevision`):** Every change to `parties`, `principal`, `rate`, `ratePeriod`, `method`, `durationMonths`, or `disbursement` via `EDIT_FROM_REVIEW` recalculates through `calculateFinance`, recomputes `termsHash`, clears `comprehension` and **both** `confirmations`, increments `reviewRevision`, and returns to `REVIEW` (or `CLARIFY` if changing rate from `0` to nonzero). Any stale callback carrying an old `revision` is ignored with an error flag.
+- **Sealing Orchestrator (`sealing.ts`):** Independently verifies all required fields, recomputes finance and `termsHash`, validates `AgreementRecordSchema`, generates an ephemeral P-256 key pair via `generateKeyPair()` (`crypto.getRandomValues()`), signs once, zeroes the private key buffer, and self-verifies via `verifyPackage()` before exposing the `ExportPackage`.
+- **Idempotency:** `agreementId` is generated once per session; repeated `SEALING_SUCCEEDED` or double-clicked seal actions never produce duplicate packages.
+
+### C. Automated Test & Coverage Results
+- **Typecheck:** `tsc --noEmit` exited `0` (0 errors).
+- **Production Build:** `vite build` succeeded (793ms in Docker; 439ms local).
+- **Automated Tests:** **357 / 357 passed** across **18 test files** (108 Pass 1 + 219 Pass 2 + 22 Reducer + 7 UI/E2E Scenarios + 1 Home update).
+- **Overall Engine Statement Coverage:** **90.83%** (Branch: 86.19%, Functions: 100%).
+
+### D. Docker & Headless Chrome E2E Verification (`http://localhost:3000`)
+- **Container Status:** `vachan-app` running and `healthy` on port `3000`.
+- **Security Headers:** Confirmed `Content-Security-Policy` (`style-src 'self'`, `script-src 'self'`), `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Permissions-Policy: microphone=(self)`.
+- **Browser E2E (Headless Chrome CDP, 360x780 mobile & 1280x800 desktop):**
+  - Completed full typed agreement (`Test Lender` / `Test Borrower`, ₹10,000, 2% monthly simple, 12 months, received in full -> ₹12,400 total) -> Sealed -> Verified (`Integrity verified.`) -> Tamper Demo (`E_HASH_MISMATCH`).
+  - **Console Errors:** `0` | **Exceptions / CSP Violations:** `0` | **Horizontal Overflow (360px & 1280px):** `false` across all 9 captured screens (`screenshots/pass3-1-home-360px.png` through `screenshots/pass3-9-home-desktop.png`).
+
+### E. Acceptance Criteria Status (Pass 3 Scope: S1–S14, T1–T6, T9)
+
+| ID | Criterion | Status | Evidence |
+|---|---|---|---|
+| **S1** | Typed flow completes an agreement without voice | **Verified** | `tests/components/AgreementFlow.test.tsx` (Scenario A) & live Chrome E2E |
+| **S2** | Missing terms trigger one question at a time in specified order | **Verified** | `tests/conversation/reducer.test.ts` & Scenario B |
+| **S3** | Structured controls after 2 failed attempts (typed); voice attempts pending Pass 4 | **Partial (Typed Verified; Voice Pending Pass 4)** | `ClarifyView.tsx` & `reducer.test.ts` |
+| **S4** | Comprehension check explains wrong answers without blame; honest wording | **Verified** | `reducer.test.ts` (Block E), `ComprehensionView.tsx`, `SealedView.tsx` |
+| **S5** | Disbursement asked before Review; partial rejected; Change control in Review | **Verified** | `reducer.test.ts` (Block B), `DisbursementView.tsx`, `ReviewView.tsx` |
+| **S6** | Hand-off screens require tap; one person cannot confirm both roles | **Verified** | `HandoffView.tsx`, `reducer.test.ts` (Block B) |
+| **S7** | Changing any term, party, or disbursement invalidates comprehension & both confirmations | **Verified** | `reducer.test.ts` (Block D — all 7 edit targets tested) |
+| **S8** | Rejection never produces a sealed record | **Verified** | `reducer.test.ts` (Block B) & Scenario E |
+| **S9** | Double-submitting SEAL yields one record | **Verified** | `reducer.test.ts` (Block G) & `AgreementFlow.tsx` |
+| **S10** | Cancel and discard available throughout and clears draft | **Verified** | `AgreementFlow.tsx` & `reducer.test.ts` |
+| **S11** | Invalid reducer transitions ignored and flagged | **Verified** | `reducer.test.ts` (Block B) |
+| **S12** | Both confirmation prompts state complete finalized terms + disbursement + start rule | **Verified** | `ConfirmationView.tsx` & `strings.ts` |
+| **S13** | Review, confirmations, and sealed screen state repayment start rule | **Verified** | `ReviewView.tsx`, `ConfirmationView.tsx`, `SealedView.tsx` |
+| **S14** | Draft recovery (`resumeTarget`) | **Pending (Pass 4)** | Explicitly scoped to Pass 4 per SPEC 22 |
+| **T1–T6, T9** | Export download, fresh verification, tamper detection, `termsHash` binding | **Verified** | `SealedView.tsx`, `VerifyScreen.tsx`, `TamperDemoPanel.tsx`, Scenarios A & G |
+
+### F. Known Limitations & Pending Pass 4 Work
+- **Pending Pass 4:** Web Speech API voice recognition (`hi-IN`, `en-IN`), speech synthesis (`speechSynthesis`), `localStorage` draft persistence & `resumeTarget` recovery, and simulated demo mode (`?demo=1`).
+- **Pending Linguistic Review (U8):** Hindi draft strings in `src/engines/conversation/strings.ts` remain subject to native-speaker validation.
+
 

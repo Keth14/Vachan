@@ -24,18 +24,26 @@ describe('Home Screen and UI Interaction (Task 3)', () => {
     expect(screen.getByText('3. वचन सत्यापित करें')).toBeDefined();
   });
 
-  it('navigates to placeholder screen and back to home', () => {
+  it('navigates to Demo placeholder screen and back to home', () => {
     render(<App />);
 
-    const makeAgreementBtn = screen.getByText('1. Make an agreement');
-    fireEvent.click(makeAgreementBtn);
+    const demoBtn = screen.getByText('2. Experience Vachan');
+    fireEvent.click(demoBtn);
 
-    expect(screen.getByText('Pass 2 & Pass 3 (Planned)')).toBeDefined();
+    expect(screen.getByText('Pass 4 (Planned)')).toBeDefined();
     expect(screen.getByText('← Back to Home')).toBeDefined();
 
     const backBtn = screen.getByText('← Back to Home');
     fireEvent.click(backBtn);
 
     expect(screen.getByText('Every promise deserves a record.')).toBeDefined();
+  });
+
+  it('navigates to real Consent flow when Make an agreement is clicked', () => {
+    render(<App />);
+    fireEvent.click(screen.getByText('1. Make an agreement'));
+    expect(screen.getByText('Before we begin')).toBeDefined();
+    expect(screen.getByText('Borrower agrees to proceed')).toBeDefined();
+    expect(screen.getByText('Lender agrees to proceed')).toBeDefined();
   });
 });

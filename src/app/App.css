@@ -284,3 +284,499 @@
     padding: var(--space-lg);
   }
 }
+
+/* Pass 3: Agreement Flow & Independent Verification Styles */
+.vachan-flow-container {
+  width: 100%;
+  max-width: 680px;
+  margin: 0 auto;
+  padding: var(--space-lg) var(--space-md) var(--space-2xl);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+  box-sizing: border-box;
+}
+
+.vachan-step-card {
+  background-color: #FFFFFF;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  padding: var(--space-xl);
+  box-shadow: var(--shadow-sm);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+  box-sizing: border-box;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.vachan-step-eyebrow {
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+  color: var(--color-primary);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.vachan-step-title {
+  margin: 0;
+  font-size: var(--font-size-xl);
+  line-height: 1.3;
+  color: var(--color-ink);
+}
+
+.vachan-prose {
+  margin: 0;
+  font-size: var(--font-size-base);
+  line-height: 1.6;
+  color: var(--color-ink);
+}
+
+.vachan-hint,
+.vachan-subtext {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  line-height: 1.5;
+  color: var(--color-ink-muted);
+}
+
+.vachan-info-box {
+  background-color: var(--color-soft);
+  border-radius: var(--radius-sm);
+  padding: var(--space-md);
+  font-size: var(--font-size-sm);
+  line-height: 1.5;
+  color: var(--color-ink);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+}
+
+.vachan-info-box p {
+  margin: 0;
+}
+
+.vachan-example-box {
+  background-color: var(--color-canvas);
+  border: 1px dashed var(--color-border);
+  border-radius: var(--radius-sm);
+  padding: var(--space-sm) var(--space-md);
+  font-size: var(--font-size-sm);
+  color: var(--color-ink);
+}
+
+.vachan-example-label {
+  font-weight: 600;
+  color: var(--color-primary);
+}
+
+.vachan-error-banner {
+  background-color: #FDF2F2;
+  border: 2px solid #B91C1C;
+  color: #7F1D1D;
+  border-radius: var(--radius-sm);
+  padding: var(--space-md);
+  font-size: var(--font-size-base);
+  line-height: 1.5;
+}
+
+.vachan-notice-banner {
+  background-color: #FEF9EC;
+  border: 1px solid var(--color-accent);
+  color: var(--color-ink);
+  border-radius: var(--radius-sm);
+  padding: var(--space-md);
+  font-size: var(--font-size-sm);
+  line-height: 1.5;
+}
+
+.vachan-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+}
+
+.vachan-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.vachan-label {
+  font-size: var(--font-size-base);
+  font-weight: 600;
+  color: var(--color-ink);
+}
+
+.vachan-input,
+.vachan-textarea,
+.vachan-file-input {
+  width: 100%;
+  box-sizing: border-box;
+  font-family: inherit;
+  font-size: var(--font-size-base);
+  padding: 12px 14px;
+  border: 2px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background-color: #FFFFFF;
+  color: var(--color-ink);
+  min-height: var(--min-touch-target);
+}
+
+.vachan-input:focus,
+.vachan-textarea:focus,
+.vachan-file-input:focus {
+  outline: 3px solid var(--color-primary);
+  outline-offset: 1px;
+  border-color: var(--color-primary);
+}
+
+.vachan-field-error {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  color: #991B1B;
+  font-weight: 600;
+}
+
+.vachan-preview {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  color: var(--color-primary);
+}
+
+.vachan-consent-grid,
+.vachan-radio-buttons,
+.vachan-step-actions,
+.vachan-confirm-buttons {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+}
+
+.vachan-secondary-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+}
+
+.vachan-choice-btn {
+  width: 100%;
+  min-height: 48px;
+  padding: 12px 16px;
+  border: 2px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background-color: #FFFFFF;
+  color: var(--color-ink);
+  font-size: var(--font-size-base);
+  font-weight: 600;
+  text-align: left;
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  cursor: pointer;
+}
+
+.vachan-choice-btn.selected {
+  background-color: var(--color-soft);
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+}
+
+.vachan-choice-btn.subtle {
+  font-weight: 500;
+  color: var(--color-ink-muted);
+}
+
+.vachan-primary-btn,
+.vachan-secondary-btn,
+.vachan-danger-btn {
+  min-height: 48px;
+  padding: 12px 20px;
+  border-radius: var(--radius-sm);
+  font-size: var(--font-size-base);
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+
+.vachan-primary-btn {
+  background-color: var(--color-primary);
+  color: #FFFFFF;
+  border: none;
+}
+
+.vachan-primary-btn:hover:not(:disabled) {
+  background-color: var(--color-primary-hover);
+}
+
+.vachan-primary-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.vachan-secondary-btn {
+  background-color: var(--color-soft);
+  color: var(--color-ink);
+  border: 1px solid var(--color-border);
+}
+
+.vachan-danger-btn {
+  background-color: #991B1B;
+  color: #FFFFFF;
+  border: none;
+}
+
+.vachan-link-btn,
+.vachan-change-btn {
+  background: none;
+  border: 1px solid transparent;
+  color: var(--color-primary);
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+  min-height: 44px;
+  padding: 8px 12px;
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+.vachan-link-btn.danger {
+  color: #991B1B;
+}
+
+.vachan-change-btn {
+  border-color: var(--color-border);
+  border-radius: var(--radius-sm);
+  text-decoration: none;
+  background-color: var(--color-canvas);
+}
+
+.vachan-cancel-bar {
+  display: flex;
+  justify-content: center;
+}
+
+.vachan-summary-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+}
+
+.vachan-chip {
+  background-color: var(--color-soft);
+  color: var(--color-ink);
+  border-radius: var(--radius-sm);
+  padding: 4px 10px;
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+}
+
+.vachan-structured-box.emphasized,
+.vachan-confirm-buttons.emphasized {
+  border: 2px solid var(--color-primary);
+  background-color: var(--color-canvas);
+  border-radius: var(--radius-sm);
+  padding: var(--space-md);
+}
+
+.vachan-review-list {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+}
+
+.vachan-review-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-bottom: var(--space-sm);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.vachan-review-row dt {
+  font-size: var(--font-size-sm);
+  color: var(--color-ink-muted);
+  font-weight: 600;
+}
+
+.vachan-review-row dd {
+  margin: 0;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-sm);
+  flex-wrap: wrap;
+  font-size: var(--font-size-base);
+}
+
+.vachan-digits-spoken {
+  font-family: monospace;
+  font-size: var(--font-size-sm);
+  color: var(--color-ink-muted);
+  letter-spacing: 0.08em;
+}
+
+.vachan-reality-check {
+  background-color: var(--color-canvas);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  padding: var(--space-md);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+}
+
+.vachan-reality-check h3 {
+  margin: 0;
+  font-size: var(--font-size-lg);
+}
+
+.vachan-total-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: var(--space-md);
+}
+
+.vachan-total-label {
+  display: block;
+  font-size: var(--font-size-sm);
+  color: var(--color-ink-muted);
+}
+
+.vachan-total-val {
+  font-size: var(--font-size-xl);
+  color: var(--color-ink);
+}
+
+.vachan-total-val.primary {
+  color: var(--color-primary);
+}
+
+.vachan-comparison-box {
+  background-color: #FFFFFF;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  padding: var(--space-sm) var(--space-md);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.vachan-comp-badge {
+  font-size: var(--font-size-sm);
+  font-weight: 700;
+  color: var(--color-ink);
+}
+
+.vachan-comp-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: var(--font-size-sm);
+}
+
+.vachan-edit-panel,
+.vachan-tamper-panel {
+  border: 2px solid var(--color-primary);
+  border-radius: var(--radius-sm);
+  padding: var(--space-md);
+  background-color: var(--color-canvas);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+}
+
+.vachan-edit-header,
+.vachan-tamper-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: var(--space-sm);
+}
+
+.vachan-confirm-prompt {
+  background-color: var(--color-canvas);
+  border-left: 4px solid var(--color-primary);
+  padding: var(--space-md);
+  font-size: var(--font-size-base);
+  line-height: 1.6;
+}
+
+.vachan-confirm-prompt p {
+  margin: 0;
+}
+
+.vachan-fingerprint-box {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: var(--space-md);
+  background-color: var(--color-soft);
+  border-radius: var(--radius-sm);
+  padding: var(--space-md);
+}
+
+.vachan-fp-label {
+  display: block;
+  font-size: var(--font-size-sm);
+  color: var(--color-ink-muted);
+}
+
+.vachan-fp-code {
+  font-family: monospace;
+  font-size: var(--font-size-lg);
+  color: var(--color-primary);
+  letter-spacing: 0.05em;
+}
+
+.vachan-verify-result {
+  border-radius: var(--radius-sm);
+  padding: var(--space-md);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+}
+
+.vachan-verify-result.valid {
+  background-color: #F0FDF4;
+  border: 2px solid var(--color-primary);
+}
+
+.vachan-verify-result.invalid {
+  background-color: #FEF2F2;
+  border: 2px solid #991B1B;
+  color: #7F1D1D;
+}
+
+.vachan-sealed-wordmark {
+  font-size: var(--font-size-lg);
+  font-weight: 700;
+  color: var(--color-primary);
+  display: flex;
+  gap: 6px;
+}
+
+.vachan-badge.success {
+  background-color: var(--color-soft);
+  color: var(--color-primary);
+  border: 1px solid var(--color-primary);
+}
+
+@media (max-width: 480px) {
+  .vachan-flow-container {
+    padding: var(--space-md) var(--space-sm) var(--space-xl);
+  }
+  .vachan-step-card {
+    padding: var(--space-md);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+    animation: none !important;
+  }
+}
