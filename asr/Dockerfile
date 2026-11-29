@@ -1,7 +1,8 @@
 FROM python:3.11-slim
-RUN apt-get update && apt-get install -y --no-install-recommends espeak-ng && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends espeak-ng libgomp1 libstdc++6 ca-certificates && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
-RUN pip install --no-cache-dir faster-whisper==1.1.1
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt && python -c "from faster_whisper import WhisperModel; from faster_whisper.audio import decode_audio; print('Speech runtime imports OK')"
 COPY transcribe.py .
 ENV HF_HOME=/models PYTHONUNBUFFERED=1 HF_HUB_DISABLE_TELEMETRY=1 HF_HUB_DISABLE_XET=1
 EXPOSE 3002

@@ -20,8 +20,11 @@ def initialize():
                              compute_type="int8", cpu_threads=max(1, min(4, os.cpu_count() or 2)))
         ready.set()
         print("Speech model ready", flush=True)
-    except Exception:
-        print("Speech model initialization failed; restart the speech service to retry.", flush=True)
+    except Exception as exc:
+        # Diagnostic only: no audio or participant data exists during model startup.
+        import re
+        detail = re.sub(r"https?://\S+", "[URL]", str(exc))[:300]
+        print("Speech model initialization failed: " + type(exc).__name__ + ": " + detail, flush=True)
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
