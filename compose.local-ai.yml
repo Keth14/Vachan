@@ -2,7 +2,7 @@
 services:
   interpreter:
     environment:
-      VACHAN_AI_URL: http://ollama:11434/v1/chat/completions
+      VACHAN_AI_URL: http://ollama:11434/api/chat
       VACHAN_AI_MODEL: qwen3:4b-instruct-2507-q4_K_M
       VACHAN_AI_KEY: ""
       VACHAN_STT_URL: http://speaches:8000/v1/audio/transcriptions
@@ -11,8 +11,8 @@ services:
     depends_on:
       model-init:
         condition: service_completed_successfully
-      speaches:
-        condition: service_healthy
+      speech-init:
+        condition: service_completed_successfully
   ollama:
     image: ollama/ollama:0.13.3
     environment:
@@ -33,10 +33,16 @@ services:
         condition: service_healthy
     command: ["pull", "qwen3:4b-instruct-2507-q4_K_M"]
     restart: "no"
+  speech-init:
+    image: curlimages/curl:8.12.1
+    depends_on:
+      speaches:
+        condition: service_healthy
+    command: ['--fail', '--silent', '--show-error', '--max-time', '450', '-X', 'POST', 'http://speaches:8000/v1/models/Systran/faster-whisper-small']
+    restart: 'no'
   speaches:
     image: ghcr.io/speaches-ai/speaches:latest-cpu
     environment:
-      PRELOAD_MODELS: '["Systran/faster-whisper-small"]'
       WHISPER__MODEL: Systran/faster-whisper-small
       WHISPER__COMPUTE_TYPE: int8
       WHISPER__TTL: "-1"

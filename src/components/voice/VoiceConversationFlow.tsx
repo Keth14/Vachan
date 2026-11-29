@@ -22,6 +22,7 @@ import { sealReviewedAgreement } from '../../engines/conversation/sealing';
 import { calculateFinance } from '../../engines/finance/finance';
 import { formatINR, exactRupeesToPaise } from '../../engines/conversation/formatting';
 import { parseNumber, interpretConsent } from '../../engines/language';
+import { readRepayment } from '../../engines/conversation/repayment';
 import { generateAgreementId } from '../../engines/trust/id';
 import type { ExportPackage } from '../../engines/trust/schema';
 import { SealedView } from '../agreement/SealedView';
@@ -319,7 +320,8 @@ export const VoiceConversationFlow: React.FC<Props> = ({
     }
     if (q) {
       setStage('CLARIFY');
-      const spoken = nextU.lastError ? `${isHiRef.current ? 'मैं ठीक से समझ नहीं पाया।' : 'I did not catch that.'} ${q.text}` : q.text;
+      const question = modeRef.current !== 'basic' && q.target === 'parties' ? (isHiRef.current ? 'पैसा कौन दे रहा है? उनका नाम बताइए।' : 'Who is giving the money? Please tell me their name.') : q.text;
+      const spoken = nextU.lastError ? `${isHiRef.current ? 'मैं ठीक से समझ नहीं पाया।' : 'I did not catch that.'} ${question}` : question;
       if (nextU.lastError) {
         setErrorMsg(isHiRef.current ? 'मैं ठीक से समझ नहीं पाया।' : 'I did not catch that. Please repeat the relevant detail.');
       }
@@ -445,8 +447,8 @@ export const VoiceConversationFlow: React.FC<Props> = ({
       setSealedPkg(sealed.pkg);
       setStage('SEALED');
       const doneMsg = isHiRef.current
-        ? 'आपका वचन रिकॉर्ड सुरक्षित और हस्ताक्षरित हो गया है।'
-        : 'Your agreement record is saved and sealed.';
+        ? 'आपका वचन तैयार है। दोनों लोग अपने पास एक प्रति रखें। नीचे वाला डाउनलोड बटन दबाएँ।'
+        : 'Your agreement is signed and sealed. Tap Download to save a copy for each of you.';
       setSpokenNotice(doneMsg);
       voiceCtrlRef.current?.speak(doneMsg, langTagRef.current, speedRef.current);
     } else {
@@ -581,6 +583,9 @@ export const VoiceConversationFlow: React.FC<Props> = ({
         if (parsed.status === 'valid' && parsed.paise !== undefined) {
           paise = parsed.paise;
         }
+      }
+      if (paise === null && !/extra|additional|अतिरिक्त|ज़्यादा|ज्यादा/i.test(text)) {
+        paise = readRepayment(text, false).total ?? null;
       }
       if (paise === null) {
         const retryMsg = isHiRef.current

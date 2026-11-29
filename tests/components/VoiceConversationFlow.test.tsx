@@ -144,7 +144,7 @@ describe('Voice-First Conversation Flow (Single-Screen Auto-Advancing Experience
       expect(screen.getAllByText('₹20,000').length).toBeGreaterThanOrEqual(2);
       expect(screen.getByText('Answered correctly.')).toBeDefined();
       expect(screen.getByText('borrower (voice) · lender (voice)')).toBeDefined();
-      expect(spokenPrompts.at(-1)).toContain('saved and sealed');
+      expect(spokenPrompts.at(-1)).toContain('signed and sealed');
     } finally {
       vi.useRealTimers();
       (window as any).SpeechRecognition = origRec;
