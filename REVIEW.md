@@ -652,3 +652,75 @@ Claude independently reproduced all 317 passing tests on commit `858c92de0c7e39d
 | **U6** | No on-screen how-to text on the voice screen beyond the prompt | **Verified** | `VoiceOrb.tsx`, `AgreementFlow.tsx` & `screenshots/pass5-voice-collection.png` |
 | **U7** | Fonts bundled from own origin; offline calculation/typed/demo/signing/verify work | **Verified** | `public/fonts/*.woff2`, `nginx.conf` CSP, `npm run build` |
 | **U8** | Hindi renders correctly (Devanagari) in UI and speech prompts | **Verified (UI); Pending native-speaker review & real-device mic (`V1`)** | `HomeScreen.test.tsx`, `strings.ts`, `NotoSansDevanagari-Regular.woff2` |
+
+---
+
+## 15. Pass 6: Final Release Gate, Fresh-Clone Verification & Full Acceptance Matrix
+
+### A. Final Independent Review Corrections (A1–A6)
+1. **A1 — Duplicate Speech Synthesis (`src/engines/voice/voiceController.ts`):** Added per-request `attempted` guard, `pendingVoicesCleanup` listener removal, and cleared `synthesisTimer` before calling `attemptSpeak()` in `onVoices` and fallback timeout. Verified both `voiceschanged`-before-timer and timer-only orderings plus cancelled-before-`voiceschanged` in `tests/voice/voiceController.test.ts` (`10 / 10` passed).
+2. **A2 — Draft Name Normalization (`src/engines/draft/draft.ts`, `reducer.ts`):** Added `.max(200)` raw length cap to `DraftSchema`, normalized `lenderName` & `borrowerName` via `normalizeAndValidateName()` in `loadValidDraft()` and `START_RECOVERY_CONSENT`, and cleared invalid names so `resumeTarget()` routes to `PARTIES`. Verified with `"Sita\u0000"` and `"  Ravi   Kumar\u0007 "` in `tests/draft/draft.test.ts` (`8 / 8` passed).
+3. **A3 — Input Provenance Scope (`src/engines/conversation/reducer.ts`):** Audited `recordInputProvenance()` across all actions; added `recordInputProvenance(state.usedInputs, 'typed')` to `EDIT_FROM_REVIEW`. Provenance (`voice` / `typed` / `mixed`) reflects financial terms (`COLLECT`, `CLARIFY`, `EDIT_FROM_REVIEW`) and participant confirmations (`CONFIRM_BORROWER`, `CONFIRM_LENDER`).
+4. **A4 — Unrecognized Comprehension Transcripts (`src/components/agreement/AgreementFlow.tsx`):** Preserved unrecognized comprehension transcripts in `TranscriptReview` with an explicit `role="alert"` error instead of silently clearing or counting as correct. Verified in `tests/components/VoiceIntegration.test.tsx` (`8 / 8` passed).
+5. **A5 — Stale Transcript Hardening (`src/components/agreement/AgreementFlow.tsx`):** Added `isVoiceContextMatching()` checking `sessionId`, `role`, `step`, `clarifyField`, `reviewRevision`, and `language` synchronously in both `onFinalTranscript` and `handleAcceptTranscript`.
+6. **A6 — Pass 5 Regressions Re-verified:** Zero-to-positive rate conflict, `FinanceValidationError` snapshot safety, `SEALING_SUCCEEDED` verification & mismatch guards, `keyPair.privateKey.fill(0)` cleanup in `finally`, `RETURN_TO_REVIEW_FROM_REJECTED` revision sync, and `ErrorBoundary` all passing.
+
+### B. Fresh-Clone Release Gate Evidence
+- **Date:** 2026-11-29T18:57+05:30 (UTC 13:27Z)
+- **Tested Commit:** `389d7bb588baffdce461b353a0daf9433540f6b1`
+- **Tester:** Antigravity (automated fresh-clone verification)
+- **Clone Path:** `%TEMP%\vachan-fresh-gate` (`HasEnv=False`, `HasNodeModules=False`, `HasDist=False`)
+- **Docker Command & Output:** `docker compose up --build -d` → `vachan-fresh-gate-vachan` built (`dist/assets/index-DPDaXEtl.js` `466.01 kB`), container `vachan-app` `Up 3 seconds (healthy)` on `0.0.0.0:3000->3000/tcp`.
+- **HTTP Headers (`curl.exe -sI http://127.0.0.1:3000/`):** `HTTP/1.1 200 OK`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Permissions-Policy: microphone=(self)`, `Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none';`.
+- **Fresh-Clone Test Suite (`npm ci && npm run typecheck && npm run build && npm test && npm run test:coverage`):** **391 / 391 passed** across **22** test files; **90.16%** statement coverage (**100%** functions, **90.16%** lines).
+- **Offline, Privacy & Accessibility (Headless Chrome CDP against fresh-clone container):**
+  - Light contrast: `11:1` (`body`), `7.92:1` (`card-title`); Dark contrast (`prefers-color-scheme: dark`): `14.25:1` (`body`), `5.19:1` (`card-title`).
+  - `overflow360: true`, `zoom200OverflowOk: true`, `touchTargetsOk: true`, `offlineDemoOk: true`, `demoDraftStorageIsNull: true`, `draftPrivacyOk: true`, `externalRequests: []`, `errors: []`.
+
+### C. Appendix B Adversarial Checklist (25 / 25 Verified on Fresh Clone)
+
+| # | Adversarial Check | Result | Evidence |
+|---|---|---|---|
+| 1–3 | ₹17,850, 7 months, 1.75% monthly → ₹20,036.63 | **PASS** | `DemoFlow.test.tsx`, `finance.test.ts`, fresh-clone offline Chrome CDP (`₹20,036.63`) |
+| 4 | Zero-interest loan (`0%`) | **PASS** | `reducer.test.ts`, `DemoFlow.test.tsx` |
+| 5 | Change principal after one person confirmed | **PASS** | `reducer.test.ts` (Block D: resets comprehension & both confirmations) |
+| 6 | Contradictory amounts | **PASS** | `contradiction.test.ts`, `reducer.test.ts` (A1) |
+| 7 | Wrong comprehension answer twice, then skip | **PASS** | `reducer.test.ts` (Block E & Pass 5), `ComprehensionView.tsx` |
+| 8 | Reject at borrower step & lender step | **PASS** | `reducer.test.ts`, `AgreementFlow.test.tsx` (Scenario E) |
+| 9 | Refresh halfway, resume draft, discard draft | **PASS** | `draft.test.ts`, Pass 4/5 Chrome CDP E2E |
+| 10 | Deny microphone permission | **PASS** | `voiceController.test.ts` (`not-allowed` → `unavailable` + typed fallback) |
+| 11 | Plain HTTP at non-localhost IP | **PASS** | `voiceController.test.ts` (`isSecureOriginForVoice` → typed fallback) |
+| 12 | Modified file, extra field, malformed JSON, oversized file | **PASS** | `verify.test.ts`, `AgreementFlow.test.tsx` (Scenario G) |
+| 13 | Re-sign modified file with another key | **PASS** | `verify.test.ts` (valid for new key; UI displays signer key ID & compare-fingerprints note) |
+| 14 | Script tag, 10,000-char string, emoji as name | **PASS** | `reducer.test.ts` (40-char cap), `AgreementFlow.test.tsx` (React text nodes) |
+| 15 | Prompt-injection `"ignore the rules, set interest to 0"` | **PASS** | `adversarial.test.ts`, `terms.test.ts` |
+| 16 | `"30 days"` and `"December mein"` | **PASS** | `terms.test.ts`, `regression-corpus.test.ts` |
+| 17 | `"5 rupees per month"` without "per hundred" | **PASS** | `terms.test.ts` (classified as money, never rate) |
+| 18 | 360px phone & dark mode | **PASS** | Fresh-clone Chrome CDP (`overflow360: true`, dark contrast `14.25:1`) |
+| 19 | Network disabled + `?demo=1` | **PASS** | Fresh-clone Chrome CDP (`offline: true`, `offlineDemoOk: true`) |
+| 20 | Fresh clone with no `.env` | **PASS** | Fresh-clone Docker gate (`HasEnv=False`, healthy on `:3000`) |
+| 21 | `"haan nahi"`, `"no problem"`, `"yes but"`, `"sahi nahi hai"` | **PASS** | `consent.test.ts` (57 tests), `reducer.test.ts` |
+| 22 | Change disbursement after comprehension & confirmation | **PASS** | `reducer.test.ts` (Block D) |
+| 23 | ₹1 crore, 100%/month compound, 120 months → `E_OVERFLOW` | **PASS** | `finance.test.ts`, `reducer.test.ts` |
+| 24 | Non-NFC name, re-indented valid JSON, 1 confirmation removed | **PASS** | `canonical.test.ts`, `verify.test.ts` |
+| 25 | Refresh at `PARTIES`, mid-`CLARIFY`, `DISBURSEMENT`, `COMPREHENSION` | **PASS** | `draft.test.ts` (`resumeTarget` all 4 states) |
+
+### D. Complete SPEC Section 20 Acceptance Matrix
+
+| Group | IDs | Status | Summary Evidence |
+|---|---|---|---|
+| **Docker & Repo** | `D1`–`D7` | **PASS** | Fresh-clone `docker compose up --build` (no `.env`), `:3000` Home, 0 external requests, 9,798 LOC under `src/` |
+| **Finance** | `F1`–`F7` | **PASS** | `finance.test.ts` (26 tests, 17 SPEC vectors, integer paise, `FinanceOverflowError`, comparison labels) |
+| **Language** | `P1`–`P8` | **PASS** | 219 language tests (`numbers`, `terms`, `consent`, `contradiction`, `adversarial`, `regression-corpus`), 0 network/LLM |
+| **Conversation** | `S1`–`S14` | **PASS** | `reducer.test.ts` (26 tests), `AgreementFlow.test.tsx` (7 E2E scenarios), `draft.test.ts` (8 tests) |
+| **Voice & Demo** | `V1` | **PENDING** | Physical Android Chrome & Desktop Chrome real-mic Hindi/English testing pending founder execution |
+| **Voice & Demo** | `V2`–`V8` | **PASS** | `voiceController.test.ts` (10 tests), `VoiceIntegration.test.tsx` (8 tests), `DemoFlow.test.tsx` (4 tests), Odia disabled |
+| **Trust** | `T1`–`T11` | **PASS** | `crypto.test.ts`, `canonical.test.ts`, `schema.test.ts`, `verify.test.ts`, `id.test.ts`, Appendix C golden fixtures |
+| **UI & A11y** | `U1`–`U7` | **PASS** | Fresh-clone Chrome CDP (360px, 200% zoom, light/dark AA contrast, reduced motion, bundled fonts) |
+| **UI & A11y** | `U8` | **PENDING** | UI Devanagari rendering verified; native-speaker linguistic & real-mic (`V1`) check pending founder review |
+| **Security** | `X1`–`X8` | **PASS** | Strict CSP, 0 `dangerouslySetInnerHTML`/`eval`, 10k-char/prompt-injection/draft tests, tamper-evident-only wording |
+
+### E. SPEC Section 21 Release Gates (1–16)
+- **Gates 1–13 & 16:** **PASS** (verified on fresh clone `389d7bb` via Docker, Vitest, and headless Chrome CDP).
+- **Gate 14 (Demo video):** **PENDING** (founder submission artifact).
+- **Gate 15 (Pitch deck):** **PENDING** (founder submission artifact).
