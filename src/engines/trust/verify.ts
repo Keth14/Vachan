@@ -1,7 +1,7 @@
 import { sha256 } from '@noble/hashes/sha256';
 import { hexToBytes, bytesToHex } from '@noble/hashes/utils';
 import { calculateFinance, FinanceOverflowError } from '../finance/finance';
-import { canonicalizeToBytes, CanonicalizationError } from './canonical';
+import { canonicalizeToBytes } from './canonical';
 import {
   computeTermsHash,
   verifySignature,

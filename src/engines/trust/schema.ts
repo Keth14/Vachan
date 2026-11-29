@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import { validateCanonicalString } from './canonical';
 
 const FORBIDDEN_CONTROL_CHARS = /[\u007F-\u009F]/;
 const LONE_SURROGATES = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;

@@ -124,7 +124,7 @@ export function verifySignature(
     const sig = p256.Signature.fromCompact(signatureCompactHex);
 
     // Low-S verification
-    return p256.verify(sig, digestBytes, publicKeyBytes, { lowS: true });
+    return p256.verify(sig.toCompactRawBytes(), digestBytes, publicKeyBytes, { lowS: true });
   } catch {
     return false;
   }
