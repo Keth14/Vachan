@@ -1,80 +1,127 @@
 /**
- * Vachan Language Engine — Exact Number Parsing
- * Deterministic number parser supporting digits, words, mixed phrases,
- * special Hindi forms (dedh, dhai, sawa, sadhe), multipliers, and exact integer arithmetic.
+ * Vachan Language Engine — Strict Grammatical Number Parser
+ * Deterministic, exact-arithmetic parser using isolated Decimal.js.
+ * - Zero skipped tokens: every token in a numeric expression must conform to grammar.
+ * - Never sums unrelated adjacent numbers (e.g. "10000 20000" or "10000 not 20000" rejected).
+ * - Rejects repeated or out-of-order multipliers (e.g. "lakh lakh", "hazaar hazaar").
+ * - Rejects oversized numbers, malformed decimals, negative numbers, and >2 decimal places.
+ * - Uses Unicode-aware disjunction splitting ("ya", "or", "या").
  */
 
+import Decimal from 'decimal.js';
 import { normalizeInput } from './normalize';
 import { lookupNumberWord } from './lexicon';
 import { ExpectedField, NumberParseResult } from './types';
+
+// Isolated Decimal configuration for exact language arithmetic
+const LanguageDecimal = Decimal.clone({
+  precision: 50,
+  rounding: Decimal.ROUND_HALF_UP,
+});
+
+const MAX_SAFE_DECIMAL = new LanguageDecimal(Number.MAX_SAFE_INTEGER);
 
 export interface ParseNumberOptions {
   expectedField?: ExpectedField;
 }
 
-// Markers to strip when isolating numbers
-const CURRENCY_MARKERS = [
-  'rupaye', 'rupees', 'rupee', 'रुपये', 'रुपए', 'रुपया',
-  'inr', 'rs.', 'rs', '₹',
-];
+const CURRENCY_WORD_REGEX = /(?:^|(?<=[\s.,!?]))(?:rupaye|rupees|rupee|रुपये|रुपए|रुपया|inr|rs\.?)(?=[\s.,!?]|$)/gi;
 
-/**
- * Checks if input is an alternative / disjunctive expression, e.g. "das ya bees hazaar", "10,000 or 20,000"
- */
-function checkForDisjunction(
-  normalizedText: string,
-  options?: ParseNumberOptions
-): NumberParseResult | null {
-  const disjunctionRegex = /\b(ya|or|या)\b/;
-  const match = disjunctionRegex.exec(normalizedText);
-  if (!match) return null;
-
-  const parts = normalizedText.split(match[0]);
-  if (parts.length !== 2) return null;
-
-  const leftPart = parts[0].trim();
-  const rightPart = parts[1].trim();
-
-  // If the multiplier is only on the right part (e.g. "das" ya "bees hazaar"), distribute right multiplier to left
-  let leftToParse = leftPart;
-  const rightTokens = rightPart.split(' ');
-  const lastRightToken = rightTokens[rightTokens.length - 1];
-  const rightMultiplier = lookupNumberWord(lastRightToken);
-
-  if (rightMultiplier?.multiplier && !leftPart.split(' ').some((t) => lookupNumberWord(t)?.multiplier)) {
-    leftToParse = `${leftPart} ${lastRightToken}`;
-  }
-
-  const leftRes = parseSingleNumber(leftToParse, options);
-  const rightRes = parseSingleNumber(rightPart, options);
-
-  if (leftRes.status === 'valid' && rightRes.status === 'valid') {
-    return {
-      status: 'ambiguous',
-      candidates: [leftRes.value, rightRes.value],
-      rawMatched: normalizedText,
-      reason: 'Multiple alternative values stated',
-    };
-  }
-
-  return null;
+function stripCurrencyMarkers(text: string): string {
+  return text
+    .replace(/₹/g, ' ')
+    .replace(CURRENCY_WORD_REGEX, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 /**
- * Parses a single, non-disjunctive numeric phrase into an exact number.
+ * Checks if input is an alternative / disjunctive expression, e.g.
+ * "das ya bees hazaar", "दस या बीस हज़ार", "ten or twenty or thirty thousand", "10,000 or 20,000"
+ */
+function checkForDisjunction(
+  cleanedText: string,
+  options?: ParseNumberOptions
+): NumberParseResult | null {
+  const tokens = cleanedText.split(' ').filter(Boolean);
+  const disjunctionWords = new Set(['ya', 'or', 'या']);
+
+  if (!tokens.some((t) => disjunctionWords.has(t))) {
+    return null;
+  }
+
+  // Split tokens into segments separated by ya/or/या
+  const segments: string[][] = [];
+  let current: string[] = [];
+  for (const tok of tokens) {
+    if (disjunctionWords.has(tok)) {
+      if (current.length === 0) {
+        return {
+          status: 'error',
+          code: 'UNRECOGNIZED',
+          message: 'Malformed alternative expression',
+          rawMatched: cleanedText,
+        };
+      }
+      segments.push(current);
+      current = [];
+    } else {
+      current.push(tok);
+    }
+  }
+  if (current.length === 0) {
+    return {
+      status: 'error',
+      code: 'UNRECOGNIZED',
+      message: 'Trailing alternative operator without value',
+      rawMatched: cleanedText,
+    };
+  }
+  segments.push(current);
+
+  if (segments.length < 2) {
+    return null;
+  }
+
+  // If the last segment ends with a multiplier (e.g. "thousand", "hazaar", "हज़ार"),
+  // distribute that multiplier to earlier segments that lack a multiplier.
+  const lastSeg = segments[segments.length - 1];
+  const lastTok = lastSeg[lastSeg.length - 1];
+  const trailingMult = lookupNumberWord(lastTok)?.multiplier;
+
+  const candidates: number[] = [];
+  for (let i = 0; i < segments.length; i++) {
+    const segTokens = [...segments[i]];
+    if (
+      trailingMult !== undefined &&
+      i < segments.length - 1 &&
+      !segTokens.some((t) => lookupNumberWord(t)?.multiplier !== undefined)
+    ) {
+      segTokens.push(lastTok);
+    }
+    const segStr = segTokens.join(' ');
+    const res = parseSingleNumber(segStr, options);
+    if (res.status !== 'valid') {
+      return res; // Propagate error (e.g. OUT_OF_RANGE, UNRECOGNIZED, UNSUPPORTED_PRECISION)
+    }
+    candidates.push(res.value);
+  }
+
+  return {
+    status: 'ambiguous',
+    candidates,
+    rawMatched: cleanedText,
+    reason: 'Multiple alternative values stated',
+  };
+}
+
+/**
+ * Parses a single, non-disjunctive numeric phrase using strict grammar and exact Decimal arithmetic.
  */
 function parseSingleNumber(
-  text: string,
+  cleaned: string,
   options?: ParseNumberOptions
 ): NumberParseResult {
-  // Strip currency markers
-  let cleaned = text;
-  for (const marker of CURRENCY_MARKERS) {
-    const reg = new RegExp(`\\b${marker.replace('.', '\\.')}\\b|${marker.replace('.', '\\.')}`, 'gi');
-    cleaned = cleaned.replace(reg, ' ');
-  }
-  cleaned = cleaned.replace(/\s+/g, ' ').trim();
-
   if (!cleaned) {
     return {
       status: 'error',
@@ -83,8 +130,12 @@ function parseSingleNumber(
     };
   }
 
-  // Check for negative numbers
-  if (cleaned.startsWith('-') || /\b(minus|ऋण)\b/.test(cleaned)) {
+  // Check for negative numbers (including "-10000", "minus 50", etc.)
+  if (
+    cleaned.startsWith('-') ||
+    /(?:^|\s)-/.test(cleaned) ||
+    /(?:^|\s)(?:minus|ऋण)(?:\s|$)/.test(cleaned)
+  ) {
     return {
       status: 'error',
       code: 'NEGATIVE_NOT_ALLOWED',
@@ -93,141 +144,240 @@ function parseSingleNumber(
     };
   }
 
-  // Check for unsupported decimal precision in raw digit tokens (e.g. 1.755)
-  const decimalMatch = /\b\d+\.(\d+)\b/.exec(cleaned);
-  if (decimalMatch && decimalMatch[1].length > 2) {
+  const tokens = cleaned.split(' ').filter(Boolean);
+
+  // Validate any token containing a decimal point
+  for (const tok of tokens) {
+    if (tok.includes('.')) {
+      if (!/^\d+\.\d+$/.test(tok)) {
+        return {
+          status: 'error',
+          code: 'UNRECOGNIZED',
+          message: `Malformed decimal expression: "${tok}"`,
+          rawMatched: tok,
+        };
+      }
+      const fracPart = tok.split('.')[1];
+      if (fracPart.length > 2) {
+        return {
+          status: 'error',
+          code: 'UNSUPPORTED_PRECISION',
+          message: 'Unsupported precision: maximum 2 decimal places permitted',
+          rawMatched: tok,
+        };
+      }
+    }
+  }
+
+  // Single digit/decimal fast path
+  if (tokens.length === 1 && /^\d+(?:\.\d+)?$/.test(tokens[0])) {
+    const intPart = tokens[0].split('.')[0];
+    if (intPart.length > 16) {
+      return {
+        status: 'error',
+        code: 'OUT_OF_RANGE',
+        message: 'Numeric value exceeds safe integer range',
+        rawMatched: tokens[0],
+      };
+    }
+    const dec = new LanguageDecimal(tokens[0]);
+    if (!dec.isFinite() || dec.gt(MAX_SAFE_DECIMAL)) {
+      return {
+        status: 'error',
+        code: 'OUT_OF_RANGE',
+        message: 'Numeric value exceeds safe integer range',
+        rawMatched: tokens[0],
+      };
+    }
+    const decPlaces = tokens[0].includes('.') ? tokens[0].split('.')[1].length : 0;
+    return validateAndReturn(dec, decPlaces, cleaned, options);
+  }
+
+  // Grammatical state machine for word & mixed-word/digit expressions
+  let total = new LanguageDecimal(0);
+  let lastGroupMultiplier = Infinity;
+  let i = 0;
+
+  while (i < tokens.length) {
+    let coeff: InstanceType<typeof LanguageDecimal> | null = null;
+    let isSpecialSadhe = false;
+    let isSpecialSawa = false;
+
+    const tok = tokens[i];
+    const entry = lookupNumberWord(tok);
+
+    // 1. Check for 'sadhe' (X + 0.5)
+    if (entry?.isSadheOffset) {
+      isSpecialSadhe = true;
+      i++;
+      if (i >= tokens.length) {
+        return {
+          status: 'error',
+          code: 'UNRECOGNIZED',
+          message: 'Incomplete "sadhe" expression',
+          rawMatched: cleaned,
+        };
+      }
+      const nextTok = tokens[i];
+      const nextEntry = lookupNumberWord(nextTok);
+      if (/^\d+$/.test(nextTok)) {
+        coeff = new LanguageDecimal(nextTok).plus('0.5');
+        i++;
+      } else if (nextEntry?.value !== undefined && nextEntry.multiplier === undefined) {
+        coeff = new LanguageDecimal(nextEntry.value).plus('0.5');
+        i++;
+      } else {
+        return {
+          status: 'error',
+          code: 'UNRECOGNIZED',
+          message: `Expected number after "sadhe", found "${nextTok}"`,
+          rawMatched: cleaned,
+        };
+      }
+    }
+    // 2. Check for special fractions (dedh=1.5, dhai=2.5, sawa=1.25)
+    else if (entry?.specialFraction !== undefined) {
+      coeff = new LanguageDecimal(entry.specialFraction);
+      if (entry.specialFraction === 1.25) {
+        isSpecialSawa = true;
+      }
+      i++;
+    }
+    // 3. Check for digit/decimal token
+    else if (/^\d+(?:\.\d+)?$/.test(tok)) {
+      const intPart = tok.split('.')[0];
+      if (intPart.length > 16) {
+        return {
+          status: 'error',
+          code: 'OUT_OF_RANGE',
+          message: 'Numeric value exceeds safe integer range',
+          rawMatched: tok,
+        };
+      }
+      coeff = new LanguageDecimal(tok);
+      i++;
+    }
+    // 4. Check for lexicon word number (0..99)
+    else if (entry?.value !== undefined && entry.multiplier === undefined) {
+      let val = entry.value;
+      i++;
+      // Support unhyphenated English compound tens like "twenty five" (20..90 followed by 1..9)
+      if (
+        entry.language === 'en' &&
+        val >= 20 &&
+        val <= 90 &&
+        val % 10 === 0 &&
+        i < tokens.length
+      ) {
+        const unitEntry = lookupNumberWord(tokens[i]);
+        if (
+          unitEntry?.language === 'en' &&
+          unitEntry.value !== undefined &&
+          unitEntry.value >= 1 &&
+          unitEntry.value <= 9 &&
+          unitEntry.multiplier === undefined
+        ) {
+          val += unitEntry.value;
+          i++;
+        }
+      }
+      coeff = new LanguageDecimal(val);
+    }
+    // 5. Standalone "hundred" / "sau" / "सौ" ONLY at start of expression
+    else if (i === 0 && entry?.value === 100 && entry.multiplier === 100 && tokens.length === 1) {
+      coeff = new LanguageDecimal(100);
+      i++;
+    }
+    // 6. Anything else (including bare multipliers without coefficient, or unrecognized words) is INVALID
+    else {
+      return {
+        status: 'error',
+        code: 'UNRECOGNIZED',
+        message: `Unexpected token "${tok}" in number expression`,
+        rawMatched: cleaned,
+      };
+    }
+
+    // Check if followed by a multiplier
+    let groupMultiplier = 1;
+    if (i < tokens.length) {
+      const nextEntry = lookupNumberWord(tokens[i]);
+      if (nextEntry?.multiplier !== undefined) {
+        groupMultiplier = nextEntry.multiplier;
+        i++;
+
+        // Support "two hundred thousand" / "ek sau hazaar" (hundred immediately before thousand/lakh/crore)
+        if (groupMultiplier === 100 && i < tokens.length) {
+          const afterHundred = lookupNumberWord(tokens[i]);
+          if (afterHundred?.multiplier !== undefined && afterHundred.multiplier > 100) {
+            coeff = coeff.times(100);
+            groupMultiplier = afterHundred.multiplier;
+            i++;
+          }
+        }
+      }
+    }
+
+    // sawa and sadhe must precede a multiplier in currency/large numbers
+    if ((isSpecialSawa || isSpecialSadhe) && groupMultiplier === 1) {
+      // Allow standalone if needed? SPEC 8.1: "sawa = 1.25 (before a multiplier), sadhe X = X + 0.5 (before a multiplier)"
+      return {
+        status: 'error',
+        code: 'UNRECOGNIZED',
+        message: 'Fractional modifier must precede a multiplier (e.g. sawa lakh, sadhe teen hazaar)',
+        rawMatched: cleaned,
+      };
+    }
+
+    // Enforce strictly decreasing multipliers across additive groups (prevents "10000 20000", "lakh lakh", etc.)
+    if (groupMultiplier >= lastGroupMultiplier) {
+      return {
+        status: 'error',
+        code: 'UNRECOGNIZED',
+        message: 'Invalid multiplier order or adjacent unrelated numbers',
+        rawMatched: cleaned,
+      };
+    }
+
+    lastGroupMultiplier = groupMultiplier;
+    const groupValue = coeff.times(groupMultiplier);
+    total = total.plus(groupValue);
+  }
+
+  if (!total.isFinite() || total.gt(MAX_SAFE_DECIMAL)) {
+    return {
+      status: 'error',
+      code: 'OUT_OF_RANGE',
+      message: 'Numeric value exceeds safe integer range',
+      rawMatched: cleaned,
+    };
+  }
+
+  const decPlaces = total.decimalPlaces();
+  if (decPlaces > 2) {
     return {
       status: 'error',
       code: 'UNSUPPORTED_PRECISION',
       message: 'Unsupported precision: maximum 2 decimal places permitted',
-      rawMatched: decimalMatch[0],
+      rawMatched: cleaned,
     };
   }
 
-  // Tokenize
-  const tokens = cleaned.split(' ').filter(Boolean);
-
-  // Check if it's a direct single digit or decimal
-  if (tokens.length === 1 && /^\d+(?:\.\d+)?$/.test(tokens[0])) {
-    const numVal = parseFloat(tokens[0]);
-    const decPlaces = tokens[0].includes('.') ? tokens[0].split('.')[1].length : 0;
-    return validateAndReturn(numVal, decPlaces, cleaned, options);
-  }
-
-  // Evaluate words & multipliers
-  // Supported patterns:
-  // - "1.5 lakh" -> 1.5 * 100000 = 150000
-  // - "2 lakh 50 hazaar" -> 200000 + 50000 = 250000
-  // - "dedh lakh" -> 150000
-  // - "dhai hazaar" -> 2500
-  // - "sawa lakh" -> 125000
-  // - "sadhe teen hazaar" -> 3.5 * 1000 = 3500
-  // - "ek hazaar paanch sau" -> 1500
-  // - "ten thousand five hundred" -> 10500
-  // - "pachis sau" -> 2500
-
-  let total = 0;
-  let currentGroup = 0;
-  let hasValidToken = false;
-  let sadheOffset = false;
-
-  for (let i = 0; i < tokens.length; i++) {
-    const token = tokens[i];
-
-    // Case 1: Token is sadhe / साढ़े
-    const entry = lookupNumberWord(token);
-    if (entry?.isSadheOffset) {
-      sadheOffset = true;
-      hasValidToken = true;
-      continue;
-    }
-
-    // Case 2: Token is special fractional form (dedh, dhai, sawa)
-    if (entry?.specialFraction !== undefined) {
-      currentGroup = entry.specialFraction;
-      hasValidToken = true;
-      continue;
-    }
-
-    // Case 3: Token is a numeric digit / float (e.g. "1.5", "2", "50")
-    if (/^\d+(?:\.\d+)?$/.test(token)) {
-      let val = parseFloat(token);
-      if (sadheOffset) {
-        val += 0.5;
-        sadheOffset = false;
-      }
-      currentGroup += val;
-      hasValidToken = true;
-      continue;
-    }
-
-    // Case 4: Token is a word number (e.g., "ek", "ten", "pachas")
-    if (entry?.value !== undefined && entry?.multiplier === undefined) {
-      let val = entry.value;
-      if (sadheOffset) {
-        val += 0.5;
-        sadheOffset = false;
-      }
-      currentGroup += val;
-      hasValidToken = true;
-      continue;
-    }
-
-    // Case 5: Token is a multiplier (hundred/sau, thousand/hazaar, lakh, crore)
-    if (entry?.multiplier !== undefined) {
-      const mult = entry.multiplier;
-      // If currentGroup is 0, e.g. "hundred" or "sau", interpret as 1 * multiplier
-      if (currentGroup === 0 && !hasValidToken) {
-        currentGroup = 1;
-      }
-      // Calculate multiplier
-      const groupVal = Math.round(currentGroup * mult);
-      total += groupVal;
-      currentGroup = 0;
-      hasValidToken = true;
-      continue;
-    }
-
-    // Case 6: Word with both value and multiplier (like "hundred" / "sau")
-    if (entry?.value !== undefined && entry?.multiplier !== undefined) {
-      if (currentGroup > 0) {
-        const groupVal = Math.round(currentGroup * entry.multiplier);
-        total += groupVal;
-        currentGroup = 0;
-      } else {
-        total += entry.value;
-      }
-      hasValidToken = true;
-      continue;
-    }
-  }
-
-  total += currentGroup;
-
-  if (!hasValidToken) {
-    return {
-      status: 'error',
-      code: 'UNRECOGNIZED',
-      message: `Could not parse numbers from: "${text}"`,
-      rawMatched: text,
-    };
-  }
-
-  const decPlaces = Number.isInteger(total) ? 0 : 2;
   return validateAndReturn(total, decPlaces, cleaned, options);
 }
 
 function validateAndReturn(
-  val: number,
+  valDec: InstanceType<typeof LanguageDecimal>,
   decimalPlaces: number,
   rawMatched: string,
   options?: ParseNumberOptions
 ): NumberParseResult {
   const expectedField = options?.expectedField;
+  const val = valDec.toNumber();
 
   // Principal bounds check (₹100 to ₹1,00,00,000)
   if (expectedField === 'principal') {
-    if (val < 100) {
+    if (valDec.lt(100)) {
       return {
         status: 'error',
         code: 'BELOW_MINIMUM',
@@ -235,7 +385,7 @@ function validateAndReturn(
         rawMatched,
       };
     }
-    if (val > 10000000) {
+    if (valDec.gt(10000000)) {
       return {
         status: 'error',
         code: 'OUT_OF_RANGE',
@@ -245,9 +395,9 @@ function validateAndReturn(
     }
   }
 
-  // Duration bounds check (1 to 120 months)
+  // Duration bounds check (1 to 120 whole months)
   if (expectedField === 'durationMonths') {
-    if (val < 1 || val > 120 || !Number.isInteger(val)) {
+    if (valDec.lt(1) || valDec.gt(120) || !valDec.isInteger()) {
       return {
         status: 'error',
         code: 'OUT_OF_RANGE',
@@ -257,10 +407,13 @@ function validateAndReturn(
     }
   }
 
+  const paiseDec = valDec.times(100).round();
+  const paise = paiseDec.lte(MAX_SAFE_DECIMAL) ? paiseDec.toNumber() : undefined;
+
   return {
     status: 'valid',
     value: val,
-    paise: Math.round(val * 100),
+    paise,
     decimalPlaces,
     rawMatched,
   };
@@ -289,11 +442,20 @@ export function parseNumber(
     };
   }
 
+  const cleaned = stripCurrencyMarkers(normalized.normalized);
+  if (!cleaned) {
+    return {
+      status: 'error',
+      code: 'UNRECOGNIZED',
+      message: 'No numeric content found',
+    };
+  }
+
   // Check for disjunction (ambiguity)
-  const disjunctionResult = checkForDisjunction(normalized.normalized, options);
+  const disjunctionResult = checkForDisjunction(cleaned, options);
   if (disjunctionResult) {
     return disjunctionResult;
   }
 
-  return parseSingleNumber(normalized.normalized, options);
+  return parseSingleNumber(cleaned, options);
 }

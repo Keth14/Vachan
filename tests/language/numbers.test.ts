@@ -54,6 +54,95 @@ describe('Exact Number Parsing Engine (SPEC 8.1 & 8.3, Acceptance P1 & P2)', () 
         expect(res.candidates).toEqual([10000, 20000]);
       }
     });
+
+    it('detects 3-way disjunction ("ten or twenty or thirty thousand")', () => {
+      const res = parseNumber('ten or twenty or thirty thousand');
+      expect(res.status).toBe('ambiguous');
+      if (res.status === 'ambiguous') {
+        expect(res.candidates).toEqual([10000, 20000, 30000]);
+      }
+    });
+
+    it('detects Devanagari disjunction ("दस या बीस हज़ार")', () => {
+      const res = parseNumber('दस या बीस हज़ार');
+      expect(res.status).toBe('ambiguous');
+      if (res.status === 'ambiguous') {
+        expect(res.candidates).toEqual([10000, 20000]);
+      }
+    });
+  });
+
+  describe('E. Strict Grammar & Malformed Input Regression Cases', () => {
+    it('rejects "10000 not 20000" instead of skipping "not" and summing', () => {
+      const res = parseNumber('10000 not 20000');
+      expect(res.status).toBe('error');
+      if (res.status === 'error') {
+        expect(res.code).toBe('UNRECOGNIZED');
+      }
+    });
+
+    it('rejects adjacent unrelated numbers "10000 20000"', () => {
+      const res = parseNumber('10000 20000');
+      expect(res.status).toBe('error');
+      if (res.status === 'error') {
+        expect(res.code).toBe('UNRECOGNIZED');
+      }
+    });
+
+    it('rejects currency-prefixed negative "₹-10000"', () => {
+      const res = parseNumber('₹-10000');
+      expect(res.status).toBe('error');
+      if (res.status === 'error') {
+        expect(res.code).toBe('NEGATIVE_NOT_ALLOWED');
+      }
+    });
+
+    it('rejects oversized digit strings without returning unsafe integers or Infinity', () => {
+      const res = parseNumber('99999999999999999999');
+      expect(res.status).toBe('error');
+      if (res.status === 'error') {
+        expect(res.code).toBe('OUT_OF_RANGE');
+      }
+    });
+
+    it('rejects malformed decimal expressions ("1.2.3", "1..5", ".5", "1.")', () => {
+      for (const bad of ['1.2.3', '1..5', '.5', '1.']) {
+        const res = parseNumber(bad);
+        expect(res.status, `Expected error for "${bad}"`).toBe('error');
+      }
+    });
+
+    it('rejects repeated or invalid multiplier sequences', () => {
+      for (const bad of ['lakh lakh', 'hazaar hazaar', 'ek lakh lakh', 'ek lakh do crore']) {
+        const res = parseNumber(bad);
+        expect(res.status, `Expected error for "${bad}"`).toBe('error');
+      }
+    });
+
+    it('parses unhyphenated English compound tens ("twenty five") and "two hundred thousand"', () => {
+      const r1 = parseNumber('twenty five');
+      expect(r1.status).toBe('valid');
+      if (r1.status === 'valid') expect(r1.value).toBe(25);
+
+      const r2 = parseNumber('two hundred thousand');
+      expect(r2.status).toBe('valid');
+      if (r2.status === 'valid') expect(r2.value).toBe(200000);
+    });
+
+    it('rejects incomplete "sadhe", standalone "sawa", and malformed disjunctions', () => {
+      for (const bad of ['sadhe', 'sadhe abc', 'sawa', 'or 10000', '10000 or']) {
+        const res = parseNumber(bad);
+        expect(res.status, `Expected error for "${bad}"`).toBe('error');
+      }
+    });
+
+    it('rejects oversized multiplier expressions exceeding MAX_SAFE_INTEGER', () => {
+      const res = parseNumber('100000000000 crore');
+      expect(res.status).toBe('error');
+      if (res.status === 'error') {
+        expect(res.code).toBe('OUT_OF_RANGE');
+      }
+    });
   });
 
   describe('C. Decimal Precision & Validation', () => {

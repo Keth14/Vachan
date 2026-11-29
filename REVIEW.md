@@ -328,7 +328,7 @@ const check = detectContradictions(
 | **P1** | All required parser cases from SPEC 8.3 pass | SPEC 8.3 | **Verified** | Verified across `tests/language/numbers.test.ts` and `tests/language/terms.test.ts`. |
 | **P2** | Hindi Romanized, Hindi Devanagari, and English 1-100 numbers parse correctly | SPEC 8.1 | **Verified** | Complete coverage across 1..100 in `tests/language/lexicon.test.ts` and `tests/language/numbers.test.ts`. |
 | **P3** | Missing rate periods are explicitly identified without defaulting | SPEC 8.2 | **Verified** | `"do rupaye saikda"` and `"dedh percent"` return `ratePeriod: 'missing'` in `tests/language/terms.test.ts`. |
-| **P4** | Money words alone never become percentage rates | SPEC 8.2 | **Verified** | `"5 rupees per month"` returns `principalPaise: 500` and `rateBps: undefined` in `tests/language/terms.test.ts`. |
+| **P4** | Money words alone never become percentage rates | SPEC 8.2 | **Verified** | `"5 rupees per month"` returns `rateBps: undefined`, `principalPaise: undefined`, and `BELOW_MINIMUM` error in `tests/language/terms.test.ts`. |
 | **P5** | Unsupported duration units (days, weeks, dates) are refused, not converted | SPEC 8.2 | **Verified** | `"30 days"`, `"two weeks"`, and `"December mein"` return explicit `unsupportedUnits` entries in `tests/language/terms.test.ts`. |
 | **P6** | Ambiguity and contradictions are surfaced without guessing | SPEC 8.3, 8.5 | **Verified** | Disjunctive expressions return `{ status: 'ambiguous' }` and conflicting fields return `{ hasContradiction: true }`. |
 | **P7** | Exact whole-utterance consent classification works; silence never confirms | SPEC 8.4 | **Verified** | Verified against all 18 approved YES phrases, 14 approved NO phrases, 14 required UNCLEAR phrases, silence, and >8 word inputs in `tests/language/consent.test.ts`. |
@@ -337,12 +337,14 @@ const check = detectContradictions(
 ### D. Test Coverage Summary
 
 - **Total Test Suites:** 15 passed (15)
-- **Total Tests:** 264 passed (264)
+- **Total Tests:** 299 passed (299)
+  - Pass 1 Baseline (108 tests): `finance.test.ts` (26), `canonical.test.ts` (23), `schema.test.ts` (13), `crypto.test.ts` (7), `verify.test.ts` (32), `id.test.ts` (4), `HomeScreen.test.tsx` (3). *(Note: An earlier summary table mis-added Trust tests as 76 instead of 79; zero Pass 1 tests were removed or weakened.)*
+  - Pass 2 Language Engine (191 tests): `normalize.test.ts` (10), `lexicon.test.ts` (10), `numbers.test.ts` (43), `terms.test.ts` (58), `consent.test.ts` (57), `contradiction.test.ts` (6), `adversarial.test.ts` (6), `index.test.ts` (1).
 - **Engine Statement Coverage:**
   - `src/engines/finance/`: **96.99%**
   - `src/engines/trust/`: **93.66%**
-  - `src/engines/language/`: **96.42%**
-  - **All engines overall:** **95.39%** (Branch: 92.80%, Functions: 100%, Lines: 95.39%)
+  - `src/engines/language/`: **93.68%**
+  - **All engines overall:** **93.88%** (Branch: 91.73%, Functions: 100%, Lines: 93.88%)
 
 ### E. Known Parser Limitations & Builder Notes
 
@@ -363,4 +365,35 @@ const check = detectContradictions(
      - `src/engines/language/consent.ts`
      - `tests/language/adversarial.test.ts`
    - Scope: Boundary checks, prototype pollution resistance, regular expression denial of service (ReDoS) safety on 10,000+ character strings, and whole-utterance consent boundaries.
+
+---
+
+## 8. Pass 2 Architecture Review Corrections (Commit `22772ca` -> Corrected)
+
+All defects identified in the project coordinator's Pass 2 architecture review of commit `22772ca` have been resolved and covered by regression tests:
+
+1. **Principal Bounds & Role Distinction (`src/engines/language/terms.ts`):**
+   - Enforced ₹100 (`10000` paise) minimum and ₹1,00,00,000 (`1000000000` paise) maximum principal bounds on every extraction path (currency-prefixed, currency-suffixed, and context-fallback).
+   - `extractTerms("5 rupees per month")` no longer produces an accepted principal (`principalPaise: undefined`, `rateBps: undefined`, `BELOW_MINIMUM` error recorded).
+   - Interest charges (`interest 500 rupees`) and repayment amounts (`repay 12000 rupees`) are distinguished and never auto-classified as principal.
+2. **All-Candidate Semantic Extraction (`src/engines/language/terms.ts`):**
+   - Replaced first-match extraction with global all-candidate detection across rates, rate periods, methods, durations, and principal amounts.
+   - Regression cases (`2% or 3%`, `2% per month or per year`, `simple or compound`, `zero interest or 2%`, `₹10000 or ₹20000`, `6 months or 12 months`) surface explicit `ambiguities` and leave the conflicting field `undefined`.
+   - Number-parser ambiguities (`das ya bees hazaar rupaye`) propagate cleanly into `extractTerms` `ambiguities`.
+3. **Semantic Span Separation (`src/engines/language/terms.ts`):**
+   - Duration spans (`six mahine`), rate/saikda spans (`do rupaye saikda`), and money spans are tracked via non-overlapping character spans.
+   - `"2% per year for six mahine"` retains annual rate (`ratePeriod: 'year'`) and 6-month duration.
+   - `"2% for six mahine"` retains `ratePeriod: 'missing'` and 6-month duration.
+   - `"do rupaye saikda har mahine"` retains monthly rate and does not classify `"do rupaye"` as principal.
+4. **Strict Grammatical Number Parser with Decimal.js (`src/engines/language/numbers.ts`):**
+   - Replaced permissive token-skipping and floating-point arithmetic with an isolated `LanguageDecimal` (`Decimal.clone({ precision: 50, rounding: Decimal.ROUND_HALF_UP })`) and strict grammar state machine.
+   - Rejects skipped/unconsumed tokens (`10000 not 20000`), adjacent unrelated numbers (`10000 20000`), repeated/invalid multipliers (`lakh lakh`, `hazaar hazaar`), malformed decimals (`1.2.3`, `1..5`, `.5`, `1.`), currency-prefixed negatives (`₹-10000`), and oversized digit strings (`99999999999999999999` -> `OUT_OF_RANGE` before `Number()`).
+   - Supports multi-way and Devanagari disjunctions (`ten or twenty or thirty thousand`, `दस या बीस हज़ार`).
+5. **Context Fallback Safety & Exact Duration Conversion (`src/engines/language/terms.ts`):**
+   - Context fallback never overrides existing ambiguities, unsupported units, malformed grouping, or extraction errors (`30 days`, `two weeks`, `December mein`, `6 months or 12 months`, `₹50`, `2% or 3%`).
+   - Year-to-month conversions check `monthsDec.isInteger()` using `TermsDecimal`; non-integral conversions (`1.1 years`) are rejected with `UNSUPPORTED_PRECISION` and never rounded to `13`.
+6. **Hostile Input & Zero-Width Normalization (`src/engines/language/normalize.ts`):**
+   - Removed `String(rawInput)` coercion so hostile non-string objects with throwing `toString()` / `Symbol.toPrimitive()` are never invoked.
+   - Zero-width characters between digits (`10\u200B20`) are replaced with a space (`10 20`) instead of concatenating distinct numbers.
+   - Replaced ASCII-only `\b` boundaries with Unicode-aware boundaries for Devanagari tokens and symbols.
 

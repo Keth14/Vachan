@@ -1,18 +1,20 @@
 /**
  * Vachan Language Engine — Input Normalization
  * Strictly implements SPEC 8.1:
+ * - Safe handling of non-string inputs without calling user-controlled toString()
  * - Unicode NFC normalization
- * - Lowercase Latin characters
  * - Devanagari digit conversion (०-९ -> 0-9)
- * - Zero-width character stripping (ZWSP, ZWNJ, ZWJ, BOM)
- * - Whitespace collapsing and trimming
+ * - Zero-width character handling (never silently concatenates distinct digits)
+ * - Lowercase Latin characters
  * - Valid Indian (1,00,000) and International (100,000) digit grouping
  * - Explicit detection of malformed digit grouping
+ * - Whitespace collapsing and trimming
  */
 
 import { NormalizedInput } from './types';
 
 // Zero-width characters regex: ZWSP, ZWNJ, ZWJ, BOM
+const ZERO_WIDTH_BETWEEN_DIGITS_REGEX = /(?<=\d)[\u200B\u200C\u200D\uFEFF]+(?=\d)/g;
 const ZERO_WIDTH_REGEX = /[\u200B\u200C\u200D\uFEFF]/g;
 
 // Devanagari digits U+0966 (०) to U+096F (९)
@@ -35,8 +37,6 @@ const DEVANAGARI_DIGITS: Record<string, string> = {
  * - International 3-digit grouping: e.g., 100,000, 1,000,000
  */
 function isValidDigitGrouping(commaNum: string): boolean {
-  // Indian numbering system: 1-2 digits, then pairs of 2 digits, ending with 3 digits
-  // OR international system: 1-3 digits, then groups of 3 digits
   const indianPattern = /^\d{1,2}(,\d{2})*,\d{3}$/;
   const internationalPattern = /^\d{1,3}(,\d{3})+$/;
 
@@ -44,9 +44,10 @@ function isValidDigitGrouping(commaNum: string): boolean {
 }
 
 export function normalizeInput(rawInput: unknown): NormalizedInput {
+  // Never invoke String(rawInput) or arbitrary .toString() on non-strings
   if (typeof rawInput !== 'string') {
     return {
-      raw: String(rawInput ?? ''),
+      raw: '',
       normalized: '',
       tokens: [],
       hasMalformedGrouping: false,
@@ -56,19 +57,25 @@ export function normalizeInput(rawInput: unknown): NormalizedInput {
   // 1. Unicode NFC normalization
   let text = rawInput.normalize('NFC');
 
-  // 2. Strip zero-width characters
-  text = text.replace(ZERO_WIDTH_REGEX, '');
-
-  // 3. Convert Devanagari numerals to ASCII digits
+  // 2. Convert Devanagari numerals to ASCII digits before zero-width digit check
   text = text.replace(/[०-९]/g, (digit) => DEVANAGARI_DIGITS[digit] ?? digit);
 
-  // 4. Lowercase Latin text
+  // 3. Prevent silent concatenation of distinct digits separated by zero-width characters
+  text = text.replace(ZERO_WIDTH_BETWEEN_DIGITS_REGEX, ' ');
+
+  // 4. Strip remaining zero-width characters
+  text = text.replace(ZERO_WIDTH_REGEX, '');
+
+  // 5. Lowercase Latin text
   text = text.toLowerCase();
 
-  // 5. Inspect digit comma grouping
-  // Matches any digit sequence with commas, e.g. 10,000 or 1,000,00
-  const commaNumberRegex = /\b\d[\d,]*(?:,\d+)+\b/g;
+  // 6. Inspect digit comma grouping
+  const commaNumberRegex = /\d[\d,]*(?:,\d+)+/g;
   let hasMalformedGrouping = false;
+
+  if (/\d,,+\d/.test(text)) {
+    hasMalformedGrouping = true;
+  }
 
   text = text.replace(commaNumberRegex, (match) => {
     if (isValidDigitGrouping(match)) {
@@ -79,10 +86,10 @@ export function normalizeInput(rawInput: unknown): NormalizedInput {
     }
   });
 
-  // 6. Collapse internal whitespace and trim
+  // 7. Collapse internal whitespace and trim
   text = text.replace(/\s+/g, ' ').trim();
 
-  // 7. Extract tokens
+  // 8. Extract tokens
   const tokens = text.length > 0 ? text.split(' ') : [];
 
   return {

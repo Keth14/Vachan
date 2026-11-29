@@ -55,4 +55,28 @@ describe('Input Normalization Engine (SPEC 8.1)', () => {
     expect(res.normalized).toBe('1.5 lakh');
     expect(res.tokens).toEqual(['1.5', 'lakh']);
   });
+
+  it('never calls user-controlled toString() or Symbol.toPrimitive on hostile non-string objects', () => {
+    let called = false;
+    const hostileObj = {
+      toString() {
+        called = true;
+        throw new Error('Hostile toString invoked!');
+      },
+      [Symbol.toPrimitive]() {
+        called = true;
+        throw new Error('Hostile Symbol.toPrimitive invoked!');
+      },
+    };
+    const res = normalizeInput(hostileObj);
+    expect(called).toBe(false);
+    expect(res.normalized).toBe('');
+    expect(res.raw).toBe('');
+  });
+
+  it('does not silently concatenate distinct numeric values separated by zero-width characters', () => {
+    const res = normalizeInput('10\u200B20');
+    expect(res.normalized).toBe('10 20');
+    expect(res.tokens).toEqual(['10', '20']);
+  });
 });
