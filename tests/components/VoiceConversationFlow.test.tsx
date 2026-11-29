@@ -2,9 +2,13 @@ import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent, act } from '@testing-library/react';
 import { App } from '../../src/app/App';
 import { verifyPackage } from '../../src/engines/trust/verify';
+import { afterEach } from 'vitest';
+afterEach(() => vi.unstubAllGlobals());
+const basicStatus = () => vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ mode: 'basic' }) })));
 
 describe('Voice-First Conversation Flow (Single-Screen Auto-Advancing Experience)', () => {
-  it('completes the exact Ramesh/Suresh ₹20,000 0% 6-month conversation via speech with auto-start and natural pause auto-advance', () => {
+  it('completes the exact Ramesh/Suresh ₹20,000 0% 6-month conversation via speech with auto-start and natural pause auto-advance', async () => {
+    basicStatus();
     const recInstances: any[] = [];
     const spokenPrompts: string[] = [];
 
@@ -65,6 +69,7 @@ describe('Voice-First Conversation Flow (Single-Screen Auto-Advancing Experience
 
       // 2. Spoken privacy disclosure + 2 consent taps auto-start continuous listening (no 3rd tap!)
       expect(spokenPrompts.some((p) => p.includes('Vachan listens to your conversation'))).toBe(true);
+      await act(async () => {});
       fireEvent.click(screen.getByText('Borrower agrees'));
       fireEvent.click(screen.getByText('Lender agrees'));
       act(() => {
@@ -173,7 +178,8 @@ describe('Voice-First Conversation Flow (Single-Screen Auto-Advancing Experience
     }
   });
 
-  it('progresses through Ram & Krishna typed fallback and supports Mute/Stop speaking controls', () => {
+  it('progresses through Ram & Krishna typed fallback and supports Mute/Stop speaking controls', async () => {
+    basicStatus();
     const origRec = (window as any).SpeechRecognition;
     const origSynth = window.speechSynthesis;
     const origUtter = (window as any).SpeechSynthesisUtterance;
@@ -227,6 +233,7 @@ describe('Voice-First Conversation Flow (Single-Screen Auto-Advancing Experience
       fireEvent.click(screen.getByText(/Mute voice/i));
       expect(screen.getByText(/Unmute voice/i)).toBeDefined();
 
+      await act(async () => {});
       fireEvent.click(screen.getByText('Borrower agrees'));
       fireEvent.click(screen.getByText('Lender agrees'));
       fireEvent.click(screen.getByText('Done talking →'));

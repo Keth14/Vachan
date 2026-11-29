@@ -76,13 +76,17 @@ export function decodeProposal(raw: unknown, turns: DiscussionTurn[]): Conversat
   return u;
 }
 
-export async function getInterpreterMode(signal?: AbortSignal): Promise<InterpreterMode> {
+export async function getInterpreterStatus(signal?: AbortSignal): Promise<{ mode: InterpreterMode; speech?: 'local' | 'remote' }> {
   try {
-    const r = await fetch('/api/status', { signal, cache: 'no-store' });
-    if (!r.ok) return 'basic';
-    const { mode } = await r.json();
-    return mode === 'local' || mode === 'remote' ? mode : 'basic';
-  } catch { return 'basic'; }
+    const deadline = AbortSignal.timeout(3500);
+    const r = await fetch('/api/status', { signal: signal ? AbortSignal.any([signal, deadline]) : deadline, cache: 'no-store' });
+    if (!r.ok) return { mode: 'basic' };
+    const { mode, speech } = await r.json();
+    return { mode: mode === 'local' || mode === 'remote' ? mode : 'basic', ...(speech === 'local' || speech === 'remote' ? { speech } : {}) };
+  } catch { return { mode: 'basic' }; }
+}
+export async function getInterpreterMode(signal?: AbortSignal): Promise<InterpreterMode> {
+  return (await getInterpreterStatus(signal)).mode;
 }
 export async function interpretDiscussion(turns: DiscussionTurn[], language: 'en' | 'hi', signal: AbortSignal): Promise<ConversationUnderstanding> {
   const r = await fetch('/api/interpret', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ turns, language }), signal });

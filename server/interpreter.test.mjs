@@ -53,6 +53,28 @@ test('rejects cross-site, malformed, oversized and throttled requests without ca
     assert.equal((await post(JSON.stringify(request))).status, 429);
     assert.equal(seen, 1);
   });
-  assert.throws(() => validateRequest({ language: 'en', turns: [{ text: 'x'.repeat(4001) }] }));
+  assert.throws(() => validateRequest({ language: 'en', turns: [{ text: 'x'.repeat(12001) }] }));
   assert.throws(() => validateRequest({ language: 'en', turns: Array.from({ length: 10 }, () => ({ text: 'x'.repeat(3000) })) }));
+});
+
+test('transcription forwards only authorized in-memory audio and rejects unsupported content types', async () => {
+  const speechConfig = { ...config, url: 'https://provider.example/audio/transcriptions', model: 'speech-model' };
+  let seen = 0;
+  await usingApi({ config, speechConfig, fetcher: async (url, init) => {
+    seen++;
+    assert.equal(url, speechConfig.url);
+    assert.equal(init.headers.Authorization, 'Bearer ' + config.key);
+    assert.equal(init.body.get('model'), 'speech-model');
+    assert.equal(init.body.get('file').type, 'audio/webm');
+    assert.deepEqual(new Uint8Array(await init.body.get('file').arrayBuffer()), new Uint8Array([1,2,3]));
+    return new Response(JSON.stringify({ text: 'राम ने दो हजार रुपये दिए।' }));
+  } }, async base => {
+    assert.deepEqual(await (await fetch(base + '/api/status')).json(), { mode: 'remote', speech: 'remote' });
+    const bad = await fetch(base + '/api/transcribe', {method:'POST',headers:{'Content-Type':'text/plain'},body:'bad'});
+    assert.equal(bad.status,415);
+    const res = await fetch(base + '/api/transcribe', {method:'POST',headers:{'Content-Type':'audio/webm'},body:new Uint8Array([1,2,3])});
+    assert.equal(res.status,200);
+    assert.deepEqual(await res.json(), {text:'राम ने दो हजार रुपये दिए।'});
+  });
+  assert.equal(seen,1);
 });

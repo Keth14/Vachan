@@ -26,6 +26,8 @@ export function captureAudio(win: any, opts: Options): CaptureHandle {
   let finishing = false;
   let chunks: Blob[] = [];
   let bytes = 0;
+  let voicedFrames = 0;
+  let observedFrames = 0;
   let resolveResult!: (text: string) => void;
   let rejectResult!: (err: Error) => void;
   const result = new Promise<string>((resolve, reject) => { resolveResult = resolve; rejectResult = reject; });
@@ -76,7 +78,7 @@ export function captureAudio(win: any, opts: Options): CaptureHandle {
       recorder.onstop = async () => {
         release();
         if (settled) return;
-        if (!chunks.length) { fail('No speech captured'); return; }
+        if (!chunks.length || (observedFrames > 5 && voicedFrames < 2)) { fail('No speech captured'); return; }
         const type = recorder?.mimeType.split(';')[0] || chunks[0].type.split(';')[0] || 'audio/webm';
         const audio = new Blob(chunks, { type });
         chunks = [];
@@ -97,9 +99,9 @@ export function captureAudio(win: any, opts: Options): CaptureHandle {
       opts.onReady();
       // The initial two-person discussion never ends because of silence.
       // Short clarification turns can end on a natural pause after actual speech.
-      deadline = setTimeout(finish, opts.continuous ? 120000 : 25000);
+      deadline = setTimeout(finish, opts.continuous ? 240000 : 25000);
       const AudioCtor = win.AudioContext || win.webkitAudioContext;
-      if (!opts.continuous && AudioCtor) {
+      if (AudioCtor) {
         try {
           const audioContext: AudioContext = new AudioCtor();
           context = audioContext;
@@ -109,15 +111,16 @@ export function captureAudio(win: any, opts: Options): CaptureHandle {
           source.connect(analyser);
           void audioContext.resume().catch(() => {});
           const samples = new Uint8Array(analyser.fftSize);
-          let voicedFrames = 0, lastVoice = Date.now();
+          let lastVoice = Date.now();
           monitor = setInterval(() => {
             if (settled || finishing || audioContext.state !== 'running') return;
+            observedFrames++;
             analyser.getByteTimeDomainData(samples);
             let sum = 0;
             for (const v of samples) sum += ((v - 128) / 128) ** 2;
             const rms = Math.sqrt(sum / samples.length);
             if (rms >= 0.018) { voicedFrames++; lastVoice = Date.now(); }
-            if (voicedFrames >= 3 && Date.now() - lastVoice >= 1600) finish();
+            if (!opts.continuous && voicedFrames >= 3 && Date.now() - lastVoice >= 1600) finish();
           }, 100);
         } catch { /* Manual Done speaking remains available. */ }
       }

@@ -23,7 +23,7 @@ export function validateRequest(input) {
   if (!input || !['en', 'hi'].includes(input.language) || !Array.isArray(input.turns) || !input.turns.length || input.turns.length > MAX_TURNS) throw Error('bad_request');
   let size = 0;
   const turns = input.turns.map(t => {
-    if (!t || typeof t.text !== 'string' || !t.text.trim() || t.text.length > 4000 || (t.question !== undefined && (typeof t.question !== 'string' || t.question.length > 2000))) throw Error('bad_request');
+    if (!t || typeof t.text !== 'string' || !t.text.trim() || t.text.length > 12000 || (t.question !== undefined && (typeof t.question !== 'string' || t.question.length > 2000))) throw Error('bad_request');
     size += t.text.length + (t.question?.length ?? 0);
     return { text: t.text, ...(t.question ? { question: t.question } : {}) };
   });
