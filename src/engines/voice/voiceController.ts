@@ -6,6 +6,7 @@ import {
   type VoiceUnavailableReason,
 } from './capabilities';
 import type { ClarifyField, ConversationStep } from '../conversation/types';
+import { canCaptureAudio, captureAudio, type CaptureHandle } from './audioCapture';
 
 export type VoiceOrbState =
   | 'idle'
@@ -58,6 +59,11 @@ export class VoiceController {
   private missingVoiceNotified = new Set<string>();
   private disposed = false;
   private muted = false;
+  private transcriptionEnabled = false;
+  private activeCapture: CaptureHandle | null = null;
+  private finishCallback: ((ok: boolean) => void) | null = null;
+  private finishTimer: ReturnType<typeof setTimeout> | null = null;
+  private hasInterim = false;
 
   constructor(options: VoiceControllerOptions) {
     this.win = options.win ?? (typeof window !== 'undefined' ? window : undefined);
@@ -74,6 +80,16 @@ export class VoiceController {
   getCapabilities(): VoiceCapabilities {
     return this.capabilities;
   }
+
+  enableTranscription(): boolean {
+    if (!this.capabilities.isSecureOrigin || !canCaptureAudio(this.win)) return false;
+    this.transcriptionEnabled = true;
+    this.capabilities = { ...this.capabilities, canUseRecognition: true, unavailableReason: undefined };
+    if (this.state === 'unavailable') this.setState('idle');
+    return true;
+  }
+
+  isUsingTranscription(): boolean { return this.transcriptionEnabled; }
 
   getState(): VoiceOrbState {
     return this.state;
@@ -122,6 +138,13 @@ export class VoiceController {
   }
 
   private abortRecognitionOnly(): void {
+    if (this.finishTimer) clearTimeout(this.finishTimer);
+    this.finishTimer = null;
+    this.finishCallback = null;
+    this.hasInterim = false;
+    const capture = this.activeCapture;
+    this.activeCapture = null;
+    capture?.cancel();
     if (this.recognitionTimer) {
       clearTimeout(this.recognitionTimer);
       this.recognitionTimer = null;
@@ -130,6 +153,7 @@ export class VoiceController {
       const rec = this.activeRecognition;
       this.activeRecognition = null;
       try {
+        rec.onstart = null;
         rec.onresult = null;
         rec.onerror = null;
         rec.onend = null;
@@ -192,7 +216,8 @@ export class VoiceController {
     }
 
     if (this.state === 'listening') {
-      this.stopListening();
+      if (this.transcriptionEnabled) this.finishListening(() => {});
+      else this.stopListening();
       return;
     }
 
@@ -221,6 +246,11 @@ export class VoiceController {
       this.callbacks.onFallbackToTyped(
         this.capabilities.unavailableReason ?? 'unsupported_browser'
       );
+      return;
+    }
+
+    if (this.transcriptionEnabled) {
+      this.startRecordedListening(context, options);
       return;
     }
 
@@ -260,6 +290,7 @@ export class VoiceController {
       rec.maxAlternatives = 1;
 
       let receivedFinal = false;
+      this.hasInterim = false;
       let lastProcessedIndex = -1;
 
       const isStale = () => {
@@ -274,6 +305,7 @@ export class VoiceController {
         );
       };
 
+      const hasNativeStartEvent = 'onstart' in rec;
       rec.onstart = () => {
         if (isStale()) return;
         this.emitDiag('onstart', context.language);
@@ -301,15 +333,14 @@ export class VoiceController {
           }
         }
 
-        if (interim.trim()) {
-          this.callbacks.onInterimTranscript(interim.trim());
-        }
+        this.hasInterim = !!interim.trim();
+        if (this.hasInterim) this.callbacks.onInterimTranscript(interim.trim());
 
         if (finalText.trim()) {
           receivedFinal = true;
           this.emitDiag('onresult_final', finalText.trim());
           if (isContinuous) {
-            this.callbacks.onInterimTranscript('');
+            this.callbacks.onInterimTranscript(interim.trim());
             this.callbacks.onFinalTranscript(finalText.trim(), { ...context });
           } else {
             this.abortRecognitionOnly();
@@ -324,6 +355,7 @@ export class VoiceController {
 
       rec.onerror = (event: any) => {
         if (isStale()) return;
+        if (this.finishCallback) { this.completeFinish(false); return; }
         this.abortRecognitionOnly();
         const errCode = event?.error ?? 'unknown';
 
@@ -365,6 +397,7 @@ export class VoiceController {
 
       rec.onend = () => {
         if (isStale()) return;
+        if (this.finishCallback) { this.completeFinish(!this.hasInterim); return; }
         this.abortRecognitionOnly();
         if (isContinuous && restartsUsed < maxRestarts && this.state === 'listening') {
           restartsUsed++;
@@ -387,6 +420,7 @@ export class VoiceController {
       this.recognitionTimer = setTimeout(() => {
         if (isStale()) return;
         this.emitDiag('recognition_timeout');
+        if (this.finishCallback) { this.completeFinish(false); return; }
         this.abortRecognitionOnly();
         this.setState('idle');
         if (isContinuous) {
@@ -395,10 +429,9 @@ export class VoiceController {
       }, timeoutMs);
 
       try {
+        this.setState('thinking');
         rec.start();
-        if (!isStale()) {
-          this.setState('listening');
-        }
+        if (!isStale() && !hasNativeStartEvent) this.setState('listening');
       } catch {
         this.emitDiag('start_error');
         this.abortRecognitionOnly();
@@ -407,6 +440,64 @@ export class VoiceController {
     };
 
     launchAttempt();
+  }
+
+  private startRecordedListening(context: VoiceContextBinding, options?: { continuous?: boolean; onEndedUnexpectedly?: () => void }): void {
+    this.generationToken++;
+    const token = this.generationToken;
+    this.abortRecognitionOnly();
+    this.cancelSynthesisOnly();
+    this.activeContext = { ...context };
+    this.setState('thinking');
+    const capture = captureAudio(this.win, {
+      continuous: Boolean(options?.continuous),
+      onReady: () => { if (token === this.generationToken && !this.disposed) this.setState('listening'); },
+      onProcessing: () => { if (token === this.generationToken && !this.disposed) this.setState('thinking'); },
+    });
+    this.activeCapture = capture;
+    void capture.result.then(text => {
+      if (this.disposed || token !== this.generationToken) return;
+      const callback = this.finishCallback;
+      this.finishCallback = null;
+      this.activeCapture = null;
+      this.setState('idle');
+      this.callbacks.onFinalTranscript(text, { ...context });
+      if (token !== this.generationToken || this.disposed) return;
+      if (callback) callback(true);
+      else if (options?.continuous) options.onEndedUnexpectedly?.();
+    }).catch(() => {
+      if (this.disposed || token !== this.generationToken) return;
+      const callback = this.finishCallback;
+      this.finishCallback = null;
+      this.activeCapture = null;
+      this.setState('error', 'Could not capture speech. Check the microphone and try again.');
+      callback?.(false);
+    });
+  }
+
+  /** Finish without losing the last phrase; do not accept unfinalized interim speech. */
+  finishListening(callback: (ok: boolean) => void): void {
+    if (this.disposed || this.finishCallback) return;
+    if (this.activeCapture) {
+      this.finishCallback = callback;
+      this.activeCapture.finish();
+      return;
+    }
+    if (!this.activeRecognition || !this.hasInterim) {
+      this.invalidateContext();
+      callback(true);
+      return;
+    }
+    this.finishCallback = callback;
+    this.finishTimer = setTimeout(() => this.completeFinish(false), 2000);
+    try { this.activeRecognition.stop(); } catch { this.completeFinish(false); }
+  }
+
+  private completeFinish(ok: boolean): void {
+    const callback = this.finishCallback;
+    this.finishCallback = null;
+    this.invalidateContext();
+    callback?.(ok);
   }
 
   stopListening(): void {
@@ -488,8 +579,10 @@ export class VoiceController {
       utter.lang = matched.lang;
       utter.rate = speed === 'slow' ? 0.78 : 1.0;
 
+      let finished = false;
       const finish = () => {
-        if (this.disposed || myToken !== this.generationToken) return;
+        if (finished || this.disposed || myToken !== this.generationToken) return;
+        finished = true;
         if (this.synthesisTimer) {
           clearTimeout(this.synthesisTimer);
           this.synthesisTimer = null;
@@ -504,7 +597,12 @@ export class VoiceController {
       utter.onerror = finish;
 
       this.setState('speaking');
-      this.synthesisTimer = setTimeout(finish, this.synthesisTimeoutMs);
+      const speechLimit = Math.max(this.synthesisTimeoutMs, Math.ceil(text.length * (speed === 'slow' ? 115 : 80)));
+      this.synthesisTimer = setTimeout(() => {
+        if (finished || myToken !== this.generationToken) return;
+        try { synth.cancel?.(); } catch {}
+        finish();
+      }, speechLimit);
 
       try {
         synth.speak(utter);

@@ -8,6 +8,9 @@ services:
       VACHAN_AI_URL: ${VACHAN_AI_URL:-}
       VACHAN_AI_MODEL: ${VACHAN_AI_MODEL:-}
       VACHAN_AI_KEY: ${VACHAN_AI_KEY:-}
+      VACHAN_STT_URL: ${VACHAN_STT_URL:-}
+      VACHAN_STT_MODEL: ${VACHAN_STT_MODEL:-}
+      VACHAN_STT_KEY: ${VACHAN_STT_KEY:-}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     restart: unless-stopped

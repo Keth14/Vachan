@@ -1,0 +1,127 @@
+export interface CaptureHandle {
+  finish(): void;
+  cancel(): void;
+  result: Promise<string>;
+}
+interface Options {
+  continuous: boolean;
+  onReady: () => void;
+  onProcessing: () => void;
+}
+
+/** In-memory audio only; tracks are released before the transcription request. */
+export function canCaptureAudio(win: any): boolean {
+  return !!(win?.navigator?.mediaDevices?.getUserMedia && win?.MediaRecorder && win?.fetch);
+}
+
+export function captureAudio(win: any, opts: Options): CaptureHandle {
+  const abort = new AbortController();
+  let stream: MediaStream | undefined;
+  let recorder: MediaRecorder | undefined;
+  let context: AudioContext | undefined;
+  let monitor: ReturnType<typeof setInterval> | undefined;
+  let deadline: ReturnType<typeof setTimeout> | undefined;
+  let requestDeadline: ReturnType<typeof setTimeout> | undefined;
+  let settled = false;
+  let finishing = false;
+  let chunks: Blob[] = [];
+  let bytes = 0;
+  let resolveResult!: (text: string) => void;
+  let rejectResult!: (err: Error) => void;
+  const result = new Promise<string>((resolve, reject) => { resolveResult = resolve; rejectResult = reject; });
+  const release = () => {
+    if (monitor) clearInterval(monitor);
+    if (deadline) clearTimeout(deadline);
+    monitor = deadline = undefined;
+    stream?.getTracks().forEach(t => t.stop());
+    stream = undefined;
+    if (context) { void context.close().catch(() => {}); context = undefined; }
+  };
+  const fail = (error: string) => {
+    if (settled) return;
+    settled = true;
+    abort.abort();
+    if (requestDeadline) clearTimeout(requestDeadline);
+    if (recorder && recorder.state !== 'inactive') {
+      recorder.onstop = null;
+      try { recorder.stop(); } catch {}
+    }
+    release();
+    chunks = [];
+    rejectResult(new Error(error));
+  };
+  const finish = () => {
+    if (settled || finishing) return;
+    finishing = true;
+    if (!recorder || recorder.state === 'inactive') { fail('No speech captured'); return; }
+    try { recorder.stop(); } catch { fail('Microphone could not finish'); }
+  };
+  const cancel = () => fail('Capture cancelled');
+
+  void (async () => {
+    try {
+      const input: MediaStream = await win.navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
+      if (settled) { input.getTracks().forEach(t => t.stop()); return; }
+      stream = input;
+      const Ctor = win.MediaRecorder as typeof MediaRecorder;
+      const mime = ['audio/webm;codecs=opus', 'audio/ogg;codecs=opus', 'audio/mp4'].find(m => Ctor.isTypeSupported?.(m));
+      recorder = new Ctor(input, { ...(mime ? { mimeType: mime } : {}), audioBitsPerSecond: 64000 });
+      recorder.ondataavailable = e => {
+        if (settled || !e.data.size) return;
+        bytes += e.data.size;
+        if (bytes > 8 * 1024 * 1024) { fail('Conversation recording is too long'); return; }
+        chunks.push(e.data);
+      };
+      recorder.onerror = () => fail('Microphone recording failed');
+      recorder.onstop = async () => {
+        release();
+        if (settled) return;
+        if (!chunks.length) { fail('No speech captured'); return; }
+        const type = recorder?.mimeType.split(';')[0] || chunks[0].type.split(';')[0] || 'audio/webm';
+        const audio = new Blob(chunks, { type });
+        chunks = [];
+        opts.onProcessing();
+        requestDeadline = setTimeout(() => fail('Transcription took too long'), 50000);
+        try {
+          const r = await win.fetch('/api/transcribe', { method: 'POST', body: audio, headers: { 'Content-Type': type }, signal: abort.signal });
+          if (!r.ok) throw Error('Transcription unavailable');
+          const data = await r.json();
+          if (typeof data?.text !== 'string' || !data.text.trim() || data.text.length > 12000) throw Error('No speech captured');
+          if (settled) return;
+          settled = true;
+          if (requestDeadline) clearTimeout(requestDeadline);
+          resolveResult(data.text.trim());
+        } catch { fail('Could not understand the recording. Try again.'); }
+      };
+      recorder.start(500);
+      opts.onReady();
+      // The initial two-person discussion never ends because of silence.
+      // Short clarification turns can end on a natural pause after actual speech.
+      deadline = setTimeout(finish, opts.continuous ? 120000 : 25000);
+      const AudioCtor = win.AudioContext || win.webkitAudioContext;
+      if (!opts.continuous && AudioCtor) {
+        try {
+          const audioContext: AudioContext = new AudioCtor();
+          context = audioContext;
+          const source = audioContext.createMediaStreamSource(input);
+          const analyser = audioContext.createAnalyser();
+          analyser.fftSize = 1024;
+          source.connect(analyser);
+          void audioContext.resume().catch(() => {});
+          const samples = new Uint8Array(analyser.fftSize);
+          let voicedFrames = 0, lastVoice = Date.now();
+          monitor = setInterval(() => {
+            if (settled || finishing || audioContext.state !== 'running') return;
+            analyser.getByteTimeDomainData(samples);
+            let sum = 0;
+            for (const v of samples) sum += ((v - 128) / 128) ** 2;
+            const rms = Math.sqrt(sum / samples.length);
+            if (rms >= 0.018) { voicedFrames++; lastVoice = Date.now(); }
+            if (voicedFrames >= 3 && Date.now() - lastVoice >= 1600) finish();
+          }, 100);
+        } catch { /* Manual Done speaking remains available. */ }
+      }
+    } catch { fail('Could not access the microphone. Check permission and try again.'); }
+  })();
+  return { finish, cancel, result };
+}

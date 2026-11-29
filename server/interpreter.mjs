@@ -6,16 +6,16 @@ const SYSTEM = `You extract a provisional two-person Indian personal loan agreem
 const MAX_BODY = 96 * 1024;
 const MAX_TURNS = 120;
 const MAX_TEXT = 24000;
-export function readConfig(env = process.env) {
-  const url = env.VACHAN_AI_URL?.trim();
-  const model = env.VACHAN_AI_MODEL?.trim();
+export function readConfig(env = process.env, kind = 'AI') {
+  const url = env['VACHAN_' + kind + '_URL']?.trim();
+  const model = env['VACHAN_' + kind + '_MODEL']?.trim();
   if (!url || !model) return null;
   try {
     const parsed = new URL(url);
     if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password || parsed.hash) return null;
     const local = ['localhost', '127.0.0.1', 'host.docker.internal', 'ollama'].includes(parsed.hostname);
     if (!local && parsed.protocol !== 'https:') return null;
-    return { url: parsed.href, model, key: env.VACHAN_AI_KEY?.trim() || '', local };
+    return { url: parsed.href, model, key: env['VACHAN_' + kind + '_KEY']?.trim() || '', local };
   } catch { return null; }
 }
 
@@ -47,7 +47,27 @@ export async function extractWithModel(config, input, fetcher = fetch, signal) {
   return JSON.parse(content);
 }
 
-export function createApi({ config = readConfig(), fetcher = fetch, maxPerMinute = 20 } = {}) {
+const AUDIO_TYPES = new Map([['audio/webm','webm'],['audio/ogg','ogg'],['audio/mp4','m4a'],['audio/wav','wav'],['audio/x-wav','wav'],['audio/mpeg','mp3']]);
+const MAX_AUDIO = 8 * 1024 * 1024;
+export async function transcribeWithModel(config, bytes, mime, fetcher = fetch, signal) {
+  const extension = AUDIO_TYPES.get(mime);
+  if (!extension || !bytes.length || bytes.length > MAX_AUDIO) throw Error('bad_audio');
+  const body = new FormData();
+  body.append('file', new Blob([bytes], { type: mime }), 'conversation.' + extension);
+  body.append('model', config.model);
+  body.append('response_format', 'json');
+  // No language forced: multilingual providers may detect Hindi/English code switching.
+  const response = await fetcher(config.url, { method: 'POST', redirect: 'error',
+    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(45000)]) : AbortSignal.timeout(45000),
+    headers: config.key ? { Authorization: 'Bearer ' + config.key } : {}, body });
+  if (!response.ok) throw Error('provider_error');
+  const raw = await response.text();
+  if (raw.length > 100000) throw Error('provider_error');
+  const text = JSON.parse(raw)?.text;
+  if (typeof text !== 'string' || !text.trim() || text.length > 12000) throw Error('no_speech');
+  return { text: text.trim() };
+}
+export function createApi({ config = readConfig(), speechConfig = readConfig(process.env, 'STT'), fetcher = fetch, maxPerMinute = 20 } = {}) {
   let active = 0, windowStart = Date.now(), count = 0;
   return createServer(async (req, res) => {
     const send = (status, data) => {
@@ -56,23 +76,33 @@ export function createApi({ config = readConfig(), fetcher = fetch, maxPerMinute
       res.end(JSON.stringify(data));
     };
     if (req.headers['sec-fetch-site'] === 'cross-site') return send(403, { error: 'forbidden' });
-    if (req.method === 'GET' && req.url === '/api/status') return send(200, { mode: config ? config.local ? 'local' : 'remote' : 'basic' });
-    if (req.method !== 'POST' || req.url !== '/api/interpret') return send(404, { error: 'not_found' });
-    if (!config) return send(503, { error: 'not_configured' });
-    if (!/^application\/json(?:;|$)/i.test(req.headers['content-type'] || '')) return send(415, { error: 'bad_request' });
+    if (req.method === 'GET' && req.url === '/api/status') return send(200, { mode: config ? config.local ? 'local' : 'remote' : 'basic', ...(speechConfig && config ? { speech: speechConfig.local ? 'local' : 'remote' } : {}) });
+    const isSpeech = req.url === '/api/transcribe';
+    if (req.method !== 'POST' || (!isSpeech && req.url !== '/api/interpret')) return send(404, { error: 'not_found' });
+    if (!config || isSpeech && !speechConfig) return send(503, { error: 'not_configured' });
+    const mime = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+    if (isSpeech ? !AUDIO_TYPES.has(mime) : mime !== 'application/json') return send(415, { error: 'bad_request' });
     if (Date.now() - windowStart >= 60000) { windowStart = Date.now(); count = 0; }
     if (active >= 2 || count >= maxPerMinute) return send(429, { error: 'busy' });
     active++; count++;
     const abort = new AbortController();
     res.on('close', () => abort.abort());
     try {
-      let body = '';
+      const chunks = [];
+      let size = 0;
       for await (const chunk of req) {
-        body += chunk.toString('utf8');
-        if (Buffer.byteLength(body, 'utf8') > MAX_BODY) { send(413, { error: 'too_long' }); return; }
+        size += chunk.length;
+        if (size > (isSpeech ? MAX_AUDIO : MAX_BODY)) { send(413, { error: 'too_long' }); return; }
+        chunks.push(chunk);
+      }
+      const body = Buffer.concat(chunks);
+      if (isSpeech) {
+        try { send(200, await transcribeWithModel(speechConfig, body, mime, fetcher, abort.signal)); }
+        catch { send(502, { error: 'transcription_unavailable' }); }
+        return;
       }
       let input;
-      try { input = validateRequest(JSON.parse(body)); }
+      try { input = validateRequest(JSON.parse(body.toString('utf8'))); }
       catch { return send(400, { error: 'bad_request' }); }
       try { send(200, await extractWithModel(config, input, fetcher, abort.signal)); }
       catch { send(502, { error: 'interpretation_unavailable' }); }
