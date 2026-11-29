@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { exactRupeesToPaise, exactPercentToBps } from './formatting';
 import { normalizeAndValidateName } from './reducer';
 import { parseNumber } from '../language';
-import { createEmptyUnderstanding, type ConversationUnderstanding } from './understanding';
+import { createEmptyUnderstanding, extractPartiesFromUtterance, type ConversationUnderstanding, type UnderstandingTarget } from './understanding';
 
 export type InterpreterMode = 'basic' | 'local' | 'remote';
 export interface DiscussionTurn { text: string; question?: string }
@@ -96,4 +96,54 @@ export async function interpretDiscussion(turns: DiscussionTurn[], language: 'en
   const r = await fetch('/api/interpret', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ turns, language }), signal: AbortSignal.any([signal, AbortSignal.timeout(110000)]) });
   if (!r.ok) throw new Error('Interpreter unavailable');
   return decodeProposal(await r.json(), turns);
+}
+
+/** A direct answer to a specific missing-field question needs no model round trip.
+ * Only unambiguous, field-local answers are accepted. Everything else goes back
+ * through the whole-discussion model. Never overwrite an established value here.
+ */
+export function applyDirectAnswer(u: ConversationUnderstanding, target: UnderstandingTarget | undefined, text: string): ConversationUnderstanding | null {
+  if (u.semanticIssue || u.pendingConflict || u.repaymentUnresolved || u.parties.roleConflict || u.lastError) return null;
+  const clean = text.trim().replace(/[.!?।]+$/u,'').trim();
+  const next = { ...u, segments: [...u.segments,text], parties: {...u.parties}, terms: {...u.terms} };
+  if (target === 'parties' || target === 'parties_lender' || target === 'parties_borrower') {
+    // The app asks one role at a time in AI mode. A bare name is safe only as an answer to that question.
+    const field = target === 'parties_borrower' ? 'borrowerName' : 'lenderName';
+    if (next.parties[field] || !/^[\p{L}\p{M}]+(?:[ '-][\p{L}\p{M}]+){0,1}$/u.test(clean) || /^(?:yes|no|okay|ok|sure|right|haan|han|nahi|nahin|हाँ|हां|नहीं|ठीक|पता नहीं|unknown|don't know|not sure)$/iu.test(clean)) return null;
+    const p = extractPartiesFromUtterance(clean,field === 'lenderName' ? 'parties_lender' : 'parties_borrower');
+    const name = p[field];
+    if (!name || name.toLowerCase() === (field === 'lenderName' ? next.parties.borrowerName : next.parties.lenderName)?.toLowerCase()) return null;
+    next.parties[field] = name;
+    return next;
+  }
+  if (target === 'principal' && u.terms.principalPaise === undefined) {
+    const p = parseNumber(clean,{expectedField:'principal'});
+    if (p.status !== 'valid' || p.paise === undefined) return null;
+    if (u.terms.fixedRepaymentPaise !== undefined && u.terms.fixedRepaymentPaise < p.paise) return null;
+    next.terms.principalPaise = p.paise;
+    return next;
+  }
+  if (target === 'rate' && u.terms.rateBps === undefined && u.terms.principalPaise !== undefined) {
+    const p = parseNumber(clean);
+    if (p.status !== 'valid' || p.paise === undefined || p.paise < u.terms.principalPaise) return null;
+    next.terms.fixedRepaymentPaise = p.paise;
+    next.terms.rateBps = 0;
+    next.terms.ratePeriod = 'none';
+    next.terms.method = 'none';
+    return next;
+  }
+  if (target === 'durationMonths' && u.terms.durationMonths === undefined) {
+    const p = parseNumber(clean.replace(/\s*(?:months?|महीने|महीना|mahine|mahina)$/iu,''),{expectedField:'durationMonths'});
+    if(p.status !== 'valid')return null;
+    next.terms.durationMonths=p.value;
+    return next;
+  }
+  // The ordinary receipt question offers two alternatives. Never accept a bare yes/no.
+  if(target === 'disbursement' && u.disbursementStatus === undefined) {
+    if (/^(?:received|already received|full amount received|got it all|got all the money|all received|पूरा पैसा मिल गया|मिल गया|mil gaya|poora paisa mil gaya)$/iu.test(clean)) next.disbursementStatus='received_in_full';
+    else if (/^(?:not yet|not received|not received yet|अभी नहीं|अभी तक नहीं मिला|abhi nahi|abhi nahi mila)$/iu.test(clean)) next.disbursementStatus='not_yet_received';
+    else return null;
+    return next;
+  }
+  return null;
 }

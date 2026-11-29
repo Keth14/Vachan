@@ -86,12 +86,13 @@ test('uses schema-constrained local inference and rejects fabricated evidence', 
     assert.equal(body.stream, false);
     assert.ok(body.format.properties.principalRupees);
     assert.equal(body.options.temperature, 0);
-    return new Response(JSON.stringify({ message: { content: JSON.stringify({ principalRupees: { value: '2000', quote: 'two thousand' } }) } }));
+    assert.equal(body.think,false);
+    return new Response(JSON.stringify({ message: { content: JSON.stringify({ principalRupees: ['2000','two thousand'] }) } }));
   } }, async base => {
     const r = await fetch(base + '/api/interpret', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(request) });
     assert.equal(r.status, 200);
   });
-  await usingApi({ config: native, fetcher: async () => new Response(JSON.stringify({ message: { content: JSON.stringify({ principalRupees: { value: '5000', quote: 'five thousand' } }) } })) }, async base => {
+  await usingApi({ config: native, fetcher: async () => new Response(JSON.stringify({ message: { content: JSON.stringify({ principalRupees: ['5000','five thousand'] }) } })) }, async base => {
     const r = await fetch(base + '/api/interpret', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(request) });
     assert.equal(r.status, 502);
   });

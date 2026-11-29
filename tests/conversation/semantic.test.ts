@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { decodeProposal, getInterpreterMode, interpretDiscussion, type DiscussionTurn } from '../../src/engines/conversation/semantic';
+import { decodeProposal, getInterpreterMode, interpretDiscussion, applyDirectAnswer, type DiscussionTurn } from '../../src/engines/conversation/semantic';
 import { getNextClarificationQuestion } from '../../src/engines/conversation/understanding';
 import { calculateFinance } from '../../src/engines/finance/finance';
 
@@ -54,5 +54,31 @@ describe('Model interpretation is provisional, contextual, and validated', () =>
     expect(JSON.parse(fetcher.mock.calls[1][1].body)).toEqual({turns,language:'en'});
     await expect(interpretDiscussion(turns,'en',signal)).rejects.toThrow();
     expect(await getInterpreterMode()).toBe('basic');
+  });
+});
+
+describe('Fast explicit clarification answers',()=>{
+  it('fills only missing terms and does not reinterpret monetary answers as rates',()=>{
+    let u = {segments:[],parties:{},terms:{}};
+    const first = applyDirectAnswer(u,'parties','Ram')!;
+    expect(first.parties.lenderName).toBe('Ram');
+    const second = applyDirectAnswer(first,'parties_borrower','Krishna')!;
+    expect(second.parties.borrowerName).toBe('Krishna');
+    const amount = applyDirectAnswer(second,'principal','do hajar')!;
+    expect(amount.terms.principalPaise).toBe(200000);
+    const repayment = applyDirectAnswer(amount,'rate','2200')!;
+    expect(repayment.terms.fixedRepaymentPaise).toBe(220000);
+    expect(repayment.terms.rateBps).toBe(0);
+    const duration = applyDirectAnswer(repayment,'durationMonths','six months')!;
+    expect(duration.terms.durationMonths).toBe(6);
+    expect(applyDirectAnswer(duration,'disbursement','received')?.disbursementStatus).toBe('received_in_full');
+    expect(applyDirectAnswer(duration,'disbursement','not yet')?.disbursementStatus).toBe('not_yet_received');
+    expect(applyDirectAnswer(duration,'disbursement','yes')).toBeNull();
+    expect(applyDirectAnswer(duration,'principal','3000')).toBeNull();
+    expect(applyDirectAnswer(first,'parties_borrower','Ram')).toBeNull();
+    expect(applyDirectAnswer(first,'parties_borrower','I do not know')).toBeNull();
+    expect(applyDirectAnswer(amount,'rate','1900')).toBeNull();
+    expect(applyDirectAnswer(amount,'rate','2 percent')).toBeNull();
+    expect(applyDirectAnswer({...amount,semanticIssue:'instalments?'},'rate','2200')).toBeNull();
   });
 });

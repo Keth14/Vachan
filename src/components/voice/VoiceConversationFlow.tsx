@@ -26,7 +26,7 @@ import { readRepayment } from '../../engines/conversation/repayment';
 import { generateAgreementId } from '../../engines/trust/id';
 import type { ExportPackage } from '../../engines/trust/schema';
 import { SealedView } from '../agreement/SealedView';
-import { getInterpreterStatus, interpretDiscussion, type DiscussionTurn, type InterpreterMode } from '../../engines/conversation/semantic';
+import { getInterpreterStatus, interpretDiscussion, applyDirectAnswer, type DiscussionTurn, type InterpreterMode } from '../../engines/conversation/semantic';
 
 export type VoiceStage =
   | 'START'
@@ -526,6 +526,16 @@ export const VoiceConversationFlow: React.FC<Props> = ({
 
     if (modeRef.current !== 'basic' && (curStage === 'LISTEN' || curStage === 'CLARIFY' || curStage === 'REVIEW' && interpretConsent(text).intent !== 'yes')) {
       discussionRef.current.push({ text, ...(curStage !== 'LISTEN' && promptRef.current ? { question: promptRef.current } : {}) });
+      if (curStage === 'CLARIFY') {
+        const q = getNextClarificationQuestion(understandingRef.current, isHiRef.current ? 'hi' : 'en');
+        const direct = applyDirectAnswer(understandingRef.current,q?.target,text);
+        if (direct) {
+          understandingRef.current = direct;
+          setUnderstanding(direct);
+          advanceAfterUnderstanding(direct);
+          return;
+        }
+      }
       if (curStage !== 'LISTEN') analyzeDiscussion();
       return;
     }
