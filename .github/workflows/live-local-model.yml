@@ -17,6 +17,10 @@ jobs:
       - run: sudo apt-get update -qq && sudo apt-get install -y espeak-ng
       - run: espeak-ng -v en-in -s 145 -w /tmp/vachan-test.wav "I borrowed two thousand rupees. I will return it in six months."
       - run: node server/smoke-live.mjs /tmp/vachan-test.wav
+      - run: |
+          curl --fail --silent -H 'Content-Type: application/json' -d '{"text":"क्या आपको पूरा पैसा मिला?","language":"hi-IN","slow":false}' http://localhost:3000/api/speak -o /tmp/vachan-prompt.wav
+          test $(wc -c < /tmp/vachan-prompt.wav) -gt 44
+          test $(head -c 4 /tmp/vachan-prompt.wav) = RIFF
       - if: failure()
         run: docker compose -f docker-compose.yml -f compose.local-ai.yml logs --tail 50
       - if: always()

@@ -97,3 +97,17 @@ test('uses schema-constrained local inference and rejects fabricated evidence', 
     assert.equal(r.status, 502);
   });
 });
+
+test('serves bounded local synthesized speech without contacting a model',async()=>{
+  const audio=Buffer.from('RIFF fake wav');
+  let calls=0;
+  await usingApi({config:null,synthesizer:async(text,lang,slow)=>{calls++;assert.equal(text,'पैसा कौन दे रहा है?');assert.equal(lang,'hi-IN');assert.equal(slow,true);return audio;}},async base=>{
+    assert.deepEqual(await(await fetch(base+'/api/status')).json(),{mode:'basic',tts:true});
+    const send=(body)=>fetch(base+'/api/speak',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    assert.equal((await send({text:'x',language:'xx',slow:true})).status,400);
+    assert.equal((await send({text:'x'.repeat(1501),language:'hi-IN',slow:true})).status,400);
+    const r=await send({text:'पैसा कौन दे रहा है?',language:'hi-IN',slow:true});
+    assert.equal(r.status,200);assert.equal(r.headers.get('content-type'),'audio/wav');assert.deepEqual(Buffer.from(await r.arrayBuffer()),audio);
+    assert.equal(calls,1);
+  });
+});

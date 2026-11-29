@@ -59,6 +59,10 @@ export class VoiceController {
   private missingVoiceNotified = new Set<string>();
   private disposed = false;
   private muted = false;
+  private serverSpeechEnabled = false;
+  private serverSpeechAbort: AbortController | null = null;
+  private serverAudio: HTMLAudioElement | null = null;
+  private serverAudioUrl: string | null = null;
   private transcriptionEnabled = false;
   private activeCapture: CaptureHandle | null = null;
   private finishCallback: ((ok: boolean) => void) | null = null;
@@ -88,6 +92,8 @@ export class VoiceController {
     if (this.state === 'unavailable') this.setState('idle');
     return true;
   }
+
+  enableServerSpeech(): void { this.serverSpeechEnabled = true; }
 
   isUsingTranscription(): boolean { return this.transcriptionEnabled; }
 
@@ -165,6 +171,10 @@ export class VoiceController {
   }
 
   private cancelSynthesisOnly(): void {
+    this.serverSpeechAbort?.abort();
+    this.serverSpeechAbort = null;
+    if (this.serverAudio) { this.serverAudio.onended = null; this.serverAudio.onerror = null; this.serverAudio.pause(); this.serverAudio = null; }
+    if (this.serverAudioUrl) { this.win?.URL?.revokeObjectURL?.(this.serverAudioUrl); this.serverAudioUrl = null; }
     if (this.pendingVoicesCleanup) {
       this.pendingVoicesCleanup();
       this.pendingVoicesCleanup = null;
@@ -537,9 +547,38 @@ export class VoiceController {
       return;
     }
 
+    const useServerSpeech = (): boolean => {
+      if (!this.serverSpeechEnabled || !this.win?.fetch || !this.win?.Audio || !this.win?.URL?.createObjectURL) return false;
+      const abort = new AbortController();
+      this.serverSpeechAbort = abort;
+      this.setState('speaking');
+      const finish = (ok: boolean) => {
+        if (this.disposed || myToken !== this.generationToken || this.serverSpeechAbort !== abort) return;
+        this.cancelSynthesisOnly();
+        if (!ok && !this.missingVoiceNotified.has(lang)) { this.missingVoiceNotified.add(lang); this.callbacks.onMissingVoiceOnce(lang); }
+        this.setState(this.capabilities.canUseRecognition ? 'idle' : 'unavailable');
+        onAfterSpeak?.();
+      };
+      this.synthesisTimer = setTimeout(() => finish(false), Math.max(12000, Math.ceil(text.length * (speed === 'slow' ? 140 : 100)) + 10000));
+      void this.win.fetch('/api/speak', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({text,language:lang,slow:speed==='slow'}), signal: abort.signal }).then(async (r:Response) => {
+        if (!r.ok) throw Error('unavailable');
+        const blob = await r.blob();
+        if (blob.type !== 'audio/wav' || blob.size > 8 * 1024 * 1024) throw Error('invalid audio');
+        if (this.disposed || myToken !== this.generationToken || abort.signal.aborted) return;
+        const url = this.win.URL.createObjectURL(blob);
+        this.serverAudioUrl = url;
+        const audio: HTMLAudioElement = new this.win.Audio(url);
+        this.serverAudio = audio;
+        audio.onended = () => finish(true);
+        audio.onerror = () => finish(false);
+        await audio.play();
+      }).catch(() => finish(false));
+      return true;
+    };
     const synth = this.win?.speechSynthesis;
     const UtteranceCtor = this.win?.SpeechSynthesisUtterance;
     if (!synth || !UtteranceCtor) {
+      if (useServerSpeech()) return;
       if (!this.missingVoiceNotified.has(lang)) {
         this.missingVoiceNotified.add(lang);
         this.callbacks.onMissingVoiceOnce(lang);
@@ -566,6 +605,7 @@ export class VoiceController {
       const matched = findMatchingVoice(voices, lang);
 
       if (!matched) {
+        if (useServerSpeech()) return;
         if (!this.missingVoiceNotified.has(lang)) {
           this.missingVoiceNotified.add(lang);
           this.callbacks.onMissingVoiceOnce(lang);

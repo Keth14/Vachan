@@ -1,5 +1,6 @@
 import { createServer } from 'node:http';
 import { pathToFileURL } from 'node:url';
+import { synthesizeSpeech } from './speech.mjs';
 
 const KEYS = ['lender','borrower','principalRupees','totalRupees','extraRupees','percent','period','method','months','receipt','issue'];
 const FACT = { type: 'object', properties: { value: { type: 'string' }, quote: { type: 'string' } }, required: ['value','quote'], additionalProperties: false };
@@ -105,8 +106,8 @@ export async function transcribeWithModel(config, bytes, mime, fetcher = fetch, 
   if (typeof text !== 'string' || !text.trim() || text.length > 12000) throw Error('no_speech');
   return { text: text.trim() };
 }
-export function createApi({ config = readConfig(), speechConfig = readConfig(process.env, 'STT'), fetcher = fetch, maxPerMinute = 20 } = {}) {
-  let active = 0, windowStart = Date.now(), count = 0;
+export function createApi({ config = readConfig(), speechConfig = readConfig(process.env, 'STT'), fetcher = fetch, maxPerMinute = 20, synthesizer = null } = {}) {
+  let active = 0, windowStart = Date.now(), count = 0, speechCount = 0, speechActive = 0;
   return createServer(async (req, res) => {
     const send = (status, data) => {
       if (res.destroyed) return;
@@ -114,13 +115,33 @@ export function createApi({ config = readConfig(), speechConfig = readConfig(pro
       res.end(JSON.stringify(data));
     };
     if (req.headers['sec-fetch-site'] === 'cross-site') return send(403, { error: 'forbidden' });
-    if (req.method === 'GET' && req.url === '/api/status') return send(200, { mode: config ? config.local ? 'local' : 'remote' : 'basic', ...(speechConfig && config ? { speech: speechConfig.local ? 'local' : 'remote' } : {}) });
+    if (req.method === 'GET' && req.url === '/api/status') return send(200, { mode: config ? config.local ? 'local' : 'remote' : 'basic', ...(speechConfig && config ? { speech: speechConfig.local ? 'local' : 'remote' } : {}), ...(synthesizer ? { tts: true } : {}) });
+    if(req.url==='/api/speak' && req.method==='POST') {
+      if(!synthesizer)return send(503,{error:'not_configured'});
+      if(String(req.headers['content-type']||'').split(';')[0].trim().toLowerCase()!=='application/json')return send(415,{error:'bad_request'});
+      if(Date.now()-windowStart>=60000){windowStart=Date.now();count=0;speechCount=0;}
+      if(speechActive>=2||speechCount>=60)return send(429,{error:'busy'});
+      speechCount++;speechActive++;
+      const abort=new AbortController();
+      res.on('close',()=>abort.abort());
+      try{
+        let size=0;const chunks=[];
+        for await(const chunk of req){size+=chunk.length;if(size>10000)return send(413,{error:'too_long'});chunks.push(chunk);}
+        let input;try{input=JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{return send(400,{error:'bad_request'});}
+        if(!input||typeof input.text!=='string'||!input.text.trim()||input.text.length>1500||!['hi-IN','en-IN'].includes(input.language)||typeof input.slow!=='boolean')return send(400,{error:'bad_request'});
+        const audio=await synthesizer(input.text,input.language,input.slow,abort.signal);
+        if(res.destroyed)return;
+        res.writeHead(200,{'Content-Type':'audio/wav','Content-Length':audio.length,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(audio);
+      }catch{send(502,{error:'speech_unavailable'});}
+      finally{speechActive--;}
+      return;
+    }
     const isSpeech = req.url === '/api/transcribe';
     if (req.method !== 'POST' || (!isSpeech && req.url !== '/api/interpret')) return send(404, { error: 'not_found' });
     if (!config || isSpeech && !speechConfig) return send(503, { error: 'not_configured' });
     const mime = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
     if (isSpeech ? !AUDIO_TYPES.has(mime) : mime !== 'application/json') return send(415, { error: 'bad_request' });
-    if (Date.now() - windowStart >= 60000) { windowStart = Date.now(); count = 0; }
+    if (Date.now() - windowStart >= 60000) { windowStart = Date.now(); count = 0; speechCount = 0; }
     if (active >= 2 || count >= maxPerMinute) return send(429, { error: 'busy' });
     active++; count++;
     const abort = new AbortController();
@@ -149,5 +170,5 @@ export function createApi({ config = readConfig(), speechConfig = readConfig(pro
   });
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  createApi().listen(3001, '0.0.0.0');
+  createApi({synthesizer:synthesizeSpeech}).listen(3001, '0.0.0.0');
 }

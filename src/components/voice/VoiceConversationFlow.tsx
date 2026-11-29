@@ -218,8 +218,9 @@ export const VoiceConversationFlow: React.FC<Props> = ({
     }
 
     const statusAbort = new AbortController();
-    void getInterpreterStatus(statusAbort.signal).then(({ mode, speech }) => {
+    void getInterpreterStatus(statusAbort.signal).then(({ mode, speech, tts }) => {
       if (statusAbort.signal.aborted) return;
+      if (tts) ctrl.enableServerSpeech();
       setStatusReady(true);
       if (mode === 'basic' || consentStartedRef.current || stageRef.current !== 'START') return;
       const recording = !!speech && ctrl.enableTranscription();

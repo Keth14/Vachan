@@ -80,13 +80,13 @@ export function decodeProposal(raw: unknown, turns: DiscussionTurn[]): Conversat
   return u;
 }
 
-export async function getInterpreterStatus(signal?: AbortSignal): Promise<{ mode: InterpreterMode; speech?: 'local' | 'remote' }> {
+export async function getInterpreterStatus(signal?: AbortSignal): Promise<{ mode: InterpreterMode; speech?: 'local' | 'remote'; tts?: boolean }> {
   try {
     const deadline = AbortSignal.timeout(3500);
     const r = await fetch('/api/status', { signal: signal ? AbortSignal.any([signal, deadline]) : deadline, cache: 'no-store' });
     if (!r.ok) return { mode: 'basic' };
-    const { mode, speech } = await r.json();
-    return { mode: mode === 'local' || mode === 'remote' ? mode : 'basic', ...(speech === 'local' || speech === 'remote' ? { speech } : {}) };
+    const { mode, speech, tts } = await r.json();
+    return { mode: mode === 'local' || mode === 'remote' ? mode : 'basic', ...(speech === 'local' || speech === 'remote' ? { speech } : {}), ...(tts === true ? {tts:true} : {}) };
   } catch { return { mode: 'basic' }; }
 }
 export async function getInterpreterMode(signal?: AbortSignal): Promise<InterpreterMode> {

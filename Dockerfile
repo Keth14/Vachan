@@ -17,6 +17,7 @@ RUN npm run build
 
 # Optional conversation model gateway (no credentials in the image)
 FROM node:20.18.0-alpine3.20 AS interpreter
+RUN apk add --no-cache espeak-ng
 WORKDIR /app
 COPY --chown=node:node server ./server
 USER node
