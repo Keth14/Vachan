@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { exactRupeesToPaise, exactPercentToBps } from './formatting';
 import { normalizeAndValidateName } from './reducer';
-import { parseNumber } from '../language';
+import { parseNumber, interpretConsent } from '../language';
 import { createEmptyUnderstanding, extractPartiesFromUtterance, type ConversationUnderstanding, type UnderstandingTarget } from './understanding';
 
 export type InterpreterMode = 'basic' | 'local' | 'remote';
@@ -9,6 +9,24 @@ export interface DiscussionTurn { text: string; question?: string }
 const fact = z.object({ value: z.string().trim().min(1).max(400), quote: z.string().min(1).max(4000) }).strict().nullable().optional();
 const responseSchema = z.object({ lender: fact, borrower: fact, principalRupees: fact, totalRupees: fact, extraRupees: fact, percent: fact, period: fact, method: fact, months: fact, receipt: fact, issue: fact }).strict();
 
+// Explicit yes/no receipt question: do not equate a promise or an ambiguous
+// reply to an either/or question with the actual transfer of money.
+function receiptAnswer(text: string): 'received_in_full' | 'not_yet_received' | undefined {
+  const clean=text.trim().replace(/[.!?।]+$/u,'').trim();
+  if (/^(?:not yet|not received|not received yet|अभी नहीं|अभी तक नहीं मिला|abhi nahi|abhi nahi mila)$/iu.test(clean)) return 'not_yet_received';
+  if (/^(?:received|already received|full amount received|got it all|got all the money|all received|yes,? all of it|पूरा पैसा मिल गया|हाँ,? पूरा पैसा मिल गया|मिल गया|mil gaya|poora paisa mil gaya)$/iu.test(clean)) return 'received_in_full';
+  const consent=interpretConsent(clean);
+  return consent.intent==='yes'?'received_in_full':consent.intent==='no'?'not_yet_received':undefined;
+}
+function lastReceiptAnswer(turns: DiscussionTurn[]) {
+  const last=turns.at(-1);
+  if(!last?.question)return undefined;
+  const q=last.question.trim();
+  // Only an explicit yes/no question; never infer from "or not yet".
+  if (!/^(?:has|have)\s+.+\breceived\b.+(?:full amount|in full|all the money)\??$/iu.test(q) && !/^क्या .+पूरा पैसा.+(?:मिल गया है|मिल चुका है|मिल चुका है\?|मिल गया\?)\??$/u.test(q)) return undefined;
+  if (/\bor\b|या/u.test(q))return undefined;
+  return receiptAnswer(last.text);
+}
 /** Provisional facts only. The model cannot invoke the reducer, consent or seal. */
 export function decodeProposal(raw: unknown, turns: DiscussionTurn[]): ConversationUnderstanding {
   const data = responseSchema.parse(raw);
@@ -74,7 +92,12 @@ export function decodeProposal(raw: unknown, turns: DiscussionTurn[]): Conversat
   const months = get('months');
   if (months && /^\d+$/.test(months) && Number(months) >= 1 && Number(months) <= 120) u.terms.durationMonths = Number(months);
   const receipt = get('receipt');
-  if (receipt === 'received_in_full' || receipt === 'not_yet_received') u.disbursementStatus = receipt;
+  const explicitReceipt = lastReceiptAnswer(turns);
+  if (receipt === 'received_in_full' || receipt === 'not_yet_received') {
+    if (!explicitReceipt || explicitReceipt === receipt) u.disbursementStatus = receipt;
+  } else if (explicitReceipt) {
+    u.disbursementStatus = explicitReceipt;
+  }
   const issue = get('issue');
   if (issue) u.semanticIssue = issue;
   return u;
@@ -138,11 +161,11 @@ export function applyDirectAnswer(u: ConversationUnderstanding, target: Understa
     next.terms.durationMonths=p.value;
     return next;
   }
-  // The ordinary receipt question offers two alternatives. Never accept a bare yes/no.
+  // AI mode asks a yes/no receipt question, not a choice between two alternatives.
   if(target === 'disbursement' && u.disbursementStatus === undefined) {
-    if (/^(?:received|already received|full amount received|got it all|got all the money|all received|पूरा पैसा मिल गया|मिल गया|mil gaya|poora paisa mil gaya)$/iu.test(clean)) next.disbursementStatus='received_in_full';
-    else if (/^(?:not yet|not received|not received yet|अभी नहीं|अभी तक नहीं मिला|abhi nahi|abhi nahi mila)$/iu.test(clean)) next.disbursementStatus='not_yet_received';
-    else return null;
+    const receipt=receiptAnswer(clean);
+    if(!receipt)return null;
+    next.disbursementStatus=receipt;
     return next;
   }
   return null;

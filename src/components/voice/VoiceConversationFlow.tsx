@@ -324,7 +324,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
     }
     if (q) {
       setStage('CLARIFY');
-      const question = modeRef.current !== 'basic' && q.target === 'parties' ? (isHiRef.current ? 'पैसा कौन दे रहा है? उनका नाम बताइए।' : 'Who is giving the money? Please tell me their name.') : q.text;
+      const question = modeRef.current !== 'basic' && q.target === 'parties' ? (isHiRef.current ? 'पैसा कौन दे रहा है? उनका नाम बताइए।' : 'Who is giving the money? Please tell me their name.') : modeRef.current !== 'basic' && q.target === 'disbursement' ? (isHiRef.current ? `क्या ${nextU.parties.borrowerName} को पूरा पैसा मिल चुका है?` : `Has ${nextU.parties.borrowerName} received the money in full?`) : q.text;
       const spoken = nextU.lastError ? `${isHiRef.current ? 'मैं ठीक से समझ नहीं पाया।' : 'I did not catch that.'} ${question}` : question;
       if (nextU.lastError) {
         setErrorMsg(isHiRef.current ? 'मैं ठीक से समझ नहीं पाया।' : 'I did not catch that. Please repeat the relevant detail.');

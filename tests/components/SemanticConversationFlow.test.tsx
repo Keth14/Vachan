@@ -42,7 +42,7 @@ describe('Model mode: ordinary conversation rather than financial form',()=>{
       if(url==='/api/status')return ok({mode:'remote'});
       if(url==='/api/interpret'){
         const body=JSON.parse(init.body);requests.push(body);
-        return ok(requests.length===1?first:{...first,receipt:fact('received_in_full','Yes, all of it.')});
+        return ok(requests.length===1?first:{...first,receipt:fact('received_in_full','He already handed me the complete amount.')});
       }
       throw Error('unexpected request '+url);
     }));
@@ -59,9 +59,9 @@ describe('Model mode: ordinary conversation rather than financial form',()=>{
     fireEvent.click(screen.getByText('Done talking →'));
     await waitFor(()=>expect(speech.prompts.at(-1)).toContain('received the money'));
     expect(requests[0].turns).toEqual(lines.map(text=>({text})));
-    speech.speak('Yes, all of it.');
+    speech.speak('He already handed me the complete amount.');
     await screen.findByText('Yes, correct →');
-    expect(requests[1].turns.at(-1)).toMatchObject({text:'Yes, all of it.',question:expect.stringContaining('received the money')});
+    expect(requests[1].turns.at(-1)).toMatchObject({text:'He already handed me the complete amount.',question:expect.stringContaining('received the money')});
     expect(speech.prompts.at(-1)).toContain('two thousand two hundred');
     speech.speak('yes');
     fireEvent.click(screen.getByText('I am Ravi'));

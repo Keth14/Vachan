@@ -73,12 +73,24 @@ describe('Fast explicit clarification answers',()=>{
     expect(duration.terms.durationMonths).toBe(6);
     expect(applyDirectAnswer(duration,'disbursement','received')?.disbursementStatus).toBe('received_in_full');
     expect(applyDirectAnswer(duration,'disbursement','not yet')?.disbursementStatus).toBe('not_yet_received');
-    expect(applyDirectAnswer(duration,'disbursement','yes')).toBeNull();
+    expect(applyDirectAnswer(duration,'disbursement','yes')?.disbursementStatus).toBe('received_in_full');
+    expect(applyDirectAnswer(duration,'disbursement','maybe')).toBeNull();
     expect(applyDirectAnswer(duration,'principal','3000')).toBeNull();
     expect(applyDirectAnswer(first,'parties_borrower','Ram')).toBeNull();
     expect(applyDirectAnswer(first,'parties_borrower','I do not know')).toBeNull();
     expect(applyDirectAnswer(amount,'rate','1900')).toBeNull();
     expect(applyDirectAnswer(amount,'rate','2 percent')).toBeNull();
     expect(applyDirectAnswer({...amount,semanticIssue:'instalments?'},'rate','2200')).toBeNull();
+  });
+});
+
+describe('Receipt uses unambiguous question context',()=>{
+  it('accepts an explicit receipt answer even when a local model emits yes instead of its canonical enum',()=>{
+    const q=[...turns.slice(0,-1),{question:'Has Ravi received the money in full?',text:'Yes, all of it.'}];
+    expect(decodeProposal({...raw,receipt:f('yes','Yes, all of it.')},q).disbursementStatus).toBe('received_in_full');
+    expect(decodeProposal({...raw,receipt:f('not_yet_received','Yes, all of it.')},q).disbursementStatus).toBeUndefined();
+    expect(decodeProposal({...raw,receipt:null},q).disbursementStatus).toBe('received_in_full');
+    const ambiguous=[...turns.slice(0,-1),{question:'Has Ravi received the money in full, or not yet?',text:'yes'}];
+    expect(decodeProposal({...raw,receipt:null},ambiguous).disbursementStatus).toBeUndefined();
   });
 });
