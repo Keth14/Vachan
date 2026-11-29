@@ -62,13 +62,14 @@ jobs:
           npm ci
           npm install --no-save --package-lock=false playwright@1.51.1
           npx playwright install --with-deps chromium
-      - name: Actual local semantic model on independent multilingual cases
-        run: |
-          ./node_modules/.bin/esbuild src/engines/conversation/semantic.ts --bundle --platform=node --format=esm --define:import.meta.env.DEV=false --outfile=/tmp/vachan-semantic-bundle.mjs
-          node tests/runtime/semantic-smoke.mjs
       - name: Speech model and real Chrome recording
         if: always() && steps.models.outcome == 'success' && steps.browser_tools.outcome == 'success'
         run: node tests/runtime/browser-smoke.mjs
+      - name: Actual local semantic model on independent multilingual cases
+        if: always() && steps.models.outcome == 'success' && steps.browser_tools.outcome == 'success'
+        run: |
+          ./node_modules/.bin/esbuild src/engines/conversation/semantic.ts --bundle --platform=node --format=esm --define:import.meta.env.DEV=false --outfile=/tmp/vachan-semantic-bundle.mjs
+          node tests/runtime/semantic-smoke.mjs
       - name: Runtime diagnostics
         if: failure()
         run: docker compose logs --tail=80

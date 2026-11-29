@@ -12,6 +12,8 @@ try{
   const context=await browser.newContext({viewport:{width:360,height:800},permissions:['microphone']});
   const page=await context.newPage();
   const errors=[];page.on('pageerror',e=>errors.push(e.message));
+  page.on('response',async r=>{if(r.request().method()==='POST'&&/\/api\/(speech\/transcribe|semantic\/extract)$/.test(r.url())){try{console.log('Browser service',r.url(),r.status(),JSON.stringify(await r.json()));}catch{}}});
+  page.on('console',m=>{if(m.type()==='error')console.log('Browser console',m.text());});
   await page.goto(origin);
   await page.getByRole('button',{name:'Start a conversation'}).click();
   await page.getByRole('button',{name:/mute voice/i}).click();
@@ -20,8 +22,13 @@ try{
   await page.getByText('Listening...',{exact:true}).waitFor({timeout:15000});
   // Give the actual synthetic conversation time to traverse the browser microphone stream.
   await page.waitForTimeout(22000);
+  const responsePromise=page.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/api/semantic/extract'),{timeout:180000});
   await page.getByText('Done talking →',{exact:true}).click();
-  await page.getByRole('button',{name:/I am Krishna · Continue/i}).waitFor({timeout:180000});
+  const extracted=await responsePromise;
+  assert.equal(extracted.status(),200);
+  await page.waitForTimeout(1500);
+  console.log('First review/clarification:',await page.locator('main').innerText());
+  await page.getByRole('button',{name:/I am Krishna · Continue/i}).waitFor({timeout:10000});
   const text=await page.locator('main').innerText();
   console.log(text);
   assert.match(text,/2,200/);
