@@ -1,9 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { calculateFinance } from '../../src/engines/finance/finance';
-import { createEmptyUnderstanding, processConversationSegment, getNextClarificationQuestion } from '../../src/engines/conversation/understanding';
+import { createEmptyUnderstanding, processConversationSegment, getNextClarificationQuestion, resolveUnderstandingConflict } from '../../src/engines/conversation/understanding';
 import { createInitialState, conversationReducer } from '../../src/engines/conversation/reducer';
 import { sealReviewedAgreement } from '../../src/engines/conversation/sealing';
 import { verifyPackage } from '../../src/engines/trust/verify';
+import { readRepayment } from '../../src/engines/conversation/repayment';
+import { AgreementRecordSchema } from '../../src/engines/trust/schema';
+import { DraftSchema } from '../../src/engines/draft/draft';
+import fixtures from '../fixtures/crypto-fixtures.json';
 import type { ConversationAction } from '../../src/engines/conversation/types';
 
 const parties = { lenderName: 'Ram', borrowerName: 'Krishna' };
@@ -56,5 +60,47 @@ describe('Fixed repayment is money, not a percentage', () => {
     expect(verifyPackage(JSON.stringify(result.pkg)).valid).toBe(true);
     const copy = structuredClone(result.pkg); copy.record.terms.fixedRepaymentPaise! += 100;
     expect(verifyPackage(JSON.stringify(copy)).valid).toBe(false);
+  });
+});
+
+describe('Fixed repayment safety boundaries', () => {
+  it('does not convert a recurring extra charge or an unresolved extra amount into a fixed total', () => {
+    expect(readRepayment('extra 500 every month', true, 200000).error).toBeTruthy();
+    expect(readRepayment('extra 500', true).error).toBeTruthy();
+    expect(readRepayment('return 1900', true, 200000).error).toBeTruthy();
+    expect(readRepayment('2 percent', true, 200000).total).toBeUndefined();
+  });
+  it('rejects invalid money values and incompatible percentage terms', () => {
+    const terms = { principalPaise: 200000, rateBps: 0, ratePeriod: 'none', method: 'none', durationMonths: 6 } as const;
+    for (const fixedRepaymentPaise of [199999, 220000.5, Infinity, NaN, Number.MAX_SAFE_INTEGER + 1]) {
+      expect(() => calculateFinance({ ...terms, fixedRepaymentPaise })).toThrow();
+    }
+    expect(() => calculateFinance({ ...terms, fixedRepaymentPaise: 220000, rateBps: 200, ratePeriod: 'month', method: 'simple' })).toThrow();
+  });
+  it('requires explicit resolution of changed totals and switches between fixed and percentage arrangements', () => {
+    let u = processConversationSegment(createEmptyUnderstanding(), '2000', 'principal');
+    u = processConversationSegment(u, '2200', 'rate');
+    const changed = processConversationSegment(u, 'return 2500', 'rate');
+    expect(changed.pendingConflict?.field).toBe('fixedRepaymentPaise');
+    expect(changed.terms.fixedRepaymentPaise).toBe(220000);
+    expect(resolveUnderstandingConflict(changed, 'use_proposed').terms.fixedRepaymentPaise).toBe(250000);
+    const percentage = processConversationSegment(u, '2 percent per month simple interest', 'rate');
+    expect(percentage.repaymentUnresolved).toBe(true);
+    const resolved = processConversationSegment(percentage, '2 percent per month simple interest', 'rate');
+    expect(resolved.terms.fixedRepaymentPaise).toBeUndefined();
+    expect(resolved.terms.rateBps).toBe(200);
+    expect(resolved.terms.ratePeriod).toBe('month');
+    expect(resolved.terms.method).toBe('simple');
+  });
+  it('enforces version and money invariants in agreement and draft schemas', () => {
+    const golden = structuredClone(fixtures.goldenPackage.record);
+    const terms = { ...golden.terms, principalPaise: 200000, fixedRepaymentPaise: 220000, rateBps: 0, ratePeriod: 'none', method: 'none' };
+    const record = { ...golden, schema: 'vachan.agreement/0.2', terms };
+    expect(AgreementRecordSchema.safeParse(record).success).toBe(true);
+    expect(AgreementRecordSchema.safeParse({ ...record, schema: 'vachan.agreement/0.1' }).success).toBe(false);
+    expect(AgreementRecordSchema.safeParse({ ...record, terms: { ...terms, fixedRepaymentPaise: 190000 } }).success).toBe(false);
+    const draft = { schema: 'vachan.draft.v1', savedAtMs: 1000, step: 'REVIEW', language: 'en-IN', inputMode: 'voice', mode: 'live', parties, disbursementStatus: 'received_in_full', acceptedTerms: { principalPaise: 200000, fixedRepaymentPaise: 220000, rateBps: 0, ratePeriod: 'none', method: 'none', durationMonths: 6 } };
+    expect(DraftSchema.safeParse(draft).success).toBe(true);
+    expect(DraftSchema.safeParse({ ...draft, acceptedTerms: { ...draft.acceptedTerms, fixedRepaymentPaise: 190000 } }).success).toBe(false);
   });
 });
