@@ -457,4 +457,22 @@ if (contradiction.hasContradiction) {
 - **Production Build:** `vite build` succeeded (405ms)
 - **Statement Coverage:** **94.41%** overall (`finance`: 96.99%, `trust`: 93.66%, `language`: **94.51%**; 100% function coverage)
 
+---
+
+## 10. Pass 2 Final Negation Safeguard (Post-`858c92d`)
+
+### A. Claude Independent Review Finding
+Claude independently reproduced all 317 passing tests on commit `858c92de0c7e39d35dba6a58775648e8e503901f` and identified one remaining material blocker: negated financial values (e.g. `no 10000 rupees`, `not 2 percent`, `12 mahine nahi`, `not monthly`, `no simple`, `10000 rupees, not 20000 rupees, 12 months`) could still be extracted as affirmative candidates.
+
+### B. Implemented Shared Negation Safeguard (`src/engines/language/terms.ts`)
+- Implemented `findNegationTokenSpans` using Unicode-aware token boundaries over standalone markers: `no`, `not`, `nahi`, `nahin`, `na`, `mat`, `galat`, `wrong`, `cancel`, `never`, `dont`, `don't`, `without`, `except`, `नहीं`, `नही`, `ना`, `न`, `मत`, `गलत`.
+- Preserves valid standalone zero-interest expressions (`zero interest`, `byaj nahi`, `bina byaj`, `0 percent`, `0%`) when no conflicting rate or unscoped negation exists.
+- Whenever any standalone negation marker appears outside a valid standalone zero-interest span, all extracted financial candidates (`principalPaise`, `rateBps`, `ratePeriod`, `method`, `durationMonths`) are cleared to `undefined`, `NEGATED_VALUE` is recorded in `result.errors`, and `expectedField` context fallback is blocked.
+
+### C. Negation Safeguard Test Evidence
+- **Total Tests:** **324 passed** across 16 test files (`tests/language/regression-corpus.test.ts` expanded to 25 tests, covering all 41 mandatory negation cases with and without `expectedField`).
+- **Typecheck:** `tsc --noEmit` exited 0 (0 errors).
+- **Production Build:** `vite build` succeeded (439ms).
+- **Statement Coverage:** **94.54%** overall (`finance`: 96.99%, `trust`: 93.66%, `language`: **94.71%**; 100% function coverage).
+
 

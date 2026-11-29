@@ -55,6 +55,44 @@ function findAllPhraseMatches(text: string, phrase: string): Span[] {
   return spans;
 }
 
+// Standalone negation, rejection, and cancellation markers (Unicode-aware token matching)
+const NEGATION_MARKERS = new Set<string>([
+  'no',
+  'not',
+  'nahi',
+  'nahin',
+  'na',
+  'mat',
+  'galat',
+  'wrong',
+  'cancel',
+  'never',
+  'dont',
+  "don't",
+  'without',
+  'except',
+  'नहीं',
+  'नही',
+  'ना',
+  'न',
+  'मत',
+  'गलत',
+]);
+
+function findNegationTokenSpans(text: string): Span[] {
+  const spans: Span[] = [];
+  const tokenRegex = /[^\s.,!?;:()"‘’“”]+/g;
+  let m: RegExpExecArray | null;
+  while ((m = tokenRegex.exec(text)) !== null) {
+    const rawTok = m[0];
+    const cleanTok = rawTok.replace(/^'+|'+$/g, '').toLowerCase();
+    if (NEGATION_MARKERS.has(cleanTok)) {
+      spans.push({ start: m.index, end: m.index + rawTok.length });
+    }
+  }
+  return spans;
+}
+
 // Negated method phrases (must be checked BEFORE zero-interest "byaj nahi" and affirmative methods)
 const NEGATED_METHOD_PATTERNS = [
   'byaj pe byaj nahi',
@@ -269,6 +307,33 @@ export function extractTerms(
 
   // 8. Detect ALL Money / Principal candidates on remaining unconsumed spans
   detectMoney(text, result, consumedSpans);
+
+  // 8.5. Shared Negation Safeguard:
+  // Refuse to accept financial candidates if standalone negation/rejection/cancellation markers
+  // appear outside valid standalone zero-interest expressions.
+  const validZeroInterestSpans: Span[] = [];
+  if (hasZeroInterest && !hasNegatedMethod && rateCandidates.length === 1 && rateCandidates[0] === 0) {
+    for (const p of ZERO_INTEREST_PATTERNS) {
+      validZeroInterestSpans.push(...findAllPhraseMatches(text, p));
+    }
+  }
+  const negationSpans = findNegationTokenSpans(text);
+  const unscopedNegations = negationSpans.filter(
+    (ns) => !isOverlapping(ns, validZeroInterestSpans)
+  );
+  if (unscopedNegations.length > 0) {
+    result.principalPaise = undefined;
+    result.rateBps = undefined;
+    result.ratePeriod = undefined;
+    result.method = undefined;
+    result.durationMonths = undefined;
+    if (!result.errors.some((e) => e.code === 'NEGATED_VALUE')) {
+      result.errors.push({
+        code: 'NEGATED_VALUE',
+        message: 'Negated or rejected financial value detected; please state agreed terms affirmatively without negation',
+      });
+    }
+  }
 
   // 9. Context fallback (ONLY if no ambiguity, no unsupported units, and no errors)
   const hasBlockingIssues =

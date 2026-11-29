@@ -65,7 +65,12 @@ describe('Final Pass 2 Consolidated Regression Corpus', () => {
       expect(soMoney.principalPaise).toBe(1000000); // never 10100 * 100
 
       const noMoney = extractTerms('no 10000 rupees');
-      expect(noMoney.principalPaise).not.toBe(1000900);
+      expect(noMoney.principalPaise).toBeUndefined();
+      expect(noMoney.errors.some((e) => e.code === 'NEGATED_VALUE')).toBe(true);
+
+      const noMoneyCtx = extractTerms('no 10000 rupees', { expectedField: 'principal' });
+      expect(noMoneyCtx.principalPaise).toBeUndefined();
+      expect(noMoneyCtx.errors.some((e) => e.code === 'NEGATED_VALUE')).toBe(true);
 
       const iDoMoney = extractTerms('I do 10000 rupees');
       expect(iDoMoney.principalPaise).toBe(1000000); // never 10002 * 100
@@ -261,6 +266,123 @@ describe('Final Pass 2 Consolidated Regression Corpus', () => {
       ]) {
         expect(interpretConsent(phrase).intent, `Expected unclear for "${phrase}"`).toBe('unclear');
       }
+    });
+  });
+
+  describe('Section 10: Mandatory Shared Negation Safeguard Regression Cases', () => {
+    const assertAllFieldsUndefined = (res: ReturnType<typeof extractTerms>, input: string) => {
+      expect(res.principalPaise, `principalPaise must be undefined for "${input}"`).toBeUndefined();
+      expect(res.rateBps, `rateBps must be undefined for "${input}"`).toBeUndefined();
+      expect(res.ratePeriod, `ratePeriod must be undefined for "${input}"`).toBeUndefined();
+      expect(res.method, `method must be undefined for "${input}"`).toBeUndefined();
+      expect(res.durationMonths, `durationMonths must be undefined for "${input}"`).toBeUndefined();
+      const hasNegOrAmb =
+        res.errors.some((e) => e.code === 'NEGATED_VALUE') || res.ambiguities.length > 0;
+      expect(hasNegOrAmb, `Expected NEGATED_VALUE or ambiguity for "${input}"`).toBe(true);
+    };
+
+    it('rejects all negated PRINCIPAL inputs with and without expectedField', () => {
+      const principalCases = [
+        'no 10000 rupees',
+        'no, 10000 rupees',
+        'not 10000 rupees',
+        'nahi 10000 rupees',
+        'nahin 10000 rupees',
+        '10000 rupees nahi',
+        '10000 rupees no',
+        '10000 rupees not',
+        'galat 10000 rupees',
+        'wrong 10000 rupees',
+        'cancel 10000 rupees',
+        'dont 10000 rupees',
+        'without 10000 rupees',
+        'never 10000 rupees',
+        'I do not want 10000 rupees',
+        '10 hazaar rupaye nahi chahiye',
+        'mat 10000 rupees',
+        'na 10000 rupees',
+        'दस हज़ार रुपये नहीं',
+        'नहीं दस हज़ार रुपये',
+      ];
+      for (const phrase of principalCases) {
+        assertAllFieldsUndefined(extractTerms(phrase), phrase);
+        assertAllFieldsUndefined(extractTerms(phrase, { expectedField: 'principal' }), `${phrase} [ctx:principal]`);
+      }
+    });
+
+    it('rejects all negated RATE inputs with and without expectedField', () => {
+      const rateCases = [
+        'not 2 percent',
+        '2 percent nahi',
+        'nahi 2 percent',
+        'no 2 percent per month',
+        '2 प्रतिशत नहीं',
+      ];
+      for (const phrase of rateCases) {
+        assertAllFieldsUndefined(extractTerms(phrase), phrase);
+        assertAllFieldsUndefined(extractTerms(phrase, { expectedField: 'rate' }), `${phrase} [ctx:rate]`);
+      }
+    });
+
+    it('rejects all negated DURATION inputs with and without expectedField', () => {
+      const durationCases = [
+        'not 6 months',
+        '12 mahine nahi',
+        'no 12 months',
+        'nahi chahiye 12 months',
+        'छह महीने नहीं',
+      ];
+      for (const phrase of durationCases) {
+        assertAllFieldsUndefined(extractTerms(phrase), phrase);
+        assertAllFieldsUndefined(extractTerms(phrase, { expectedField: 'durationMonths' }), `${phrase} [ctx:duration]`);
+      }
+    });
+
+    it('rejects all negated PERIOD inputs with and without expectedField', () => {
+      const periodCases = [
+        'not monthly',
+        'no monthly',
+        'monthly nahi',
+        'not yearly',
+      ];
+      for (const phrase of periodCases) {
+        assertAllFieldsUndefined(extractTerms(phrase), phrase);
+        assertAllFieldsUndefined(extractTerms(phrase, { expectedField: 'ratePeriod' }), `${phrase} [ctx:ratePeriod]`);
+      }
+    });
+
+    it('rejects all negated METHOD inputs with and without expectedField', () => {
+      const methodCases = [
+        'no simple',
+        'no compound',
+        'not compound',
+        'simple nahi',
+        'compound nahi',
+      ];
+      for (const phrase of methodCases) {
+        assertAllFieldsUndefined(extractTerms(phrase), phrase);
+        assertAllFieldsUndefined(extractTerms(phrase, { expectedField: 'method' }), `${phrase} [ctx:method]`);
+      }
+    });
+
+    it('rejects negated CORRECTIONS without silently selecting a replacement', () => {
+      const correctionCases = [
+        '10000 nahi 20000 rupees',
+        '10000 rupees, not 20000 rupees, 12 months',
+        '2 percent per month nahi per year',
+      ];
+      for (const phrase of correctionCases) {
+        assertAllFieldsUndefined(extractTerms(phrase), phrase);
+      }
+      assertAllFieldsUndefined(extractTerms('10000 nahi 20000 rupees', { expectedField: 'principal' }), 'correction [ctx:principal]');
+      assertAllFieldsUndefined(extractTerms('2 percent per month nahi per year', { expectedField: 'ratePeriod' }), 'correction [ctx:ratePeriod]');
+    });
+
+    it('does not trigger negation safeguard on unrelated words containing negation substrings (e.g. "saalana", "note")', () => {
+      const r1 = extractTerms('12 percent saalana');
+      expect(r1.rateBps).toBe(1200);
+      expect(r1.ratePeriod).toBe('year');
+      expect(r1.errors).toHaveLength(0);
     });
   });
 });
