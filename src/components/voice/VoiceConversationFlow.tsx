@@ -25,6 +25,7 @@ import { parseNumber, interpretConsent } from '../../engines/language';
 import { generateAgreementId } from '../../engines/trust/id';
 import type { ExportPackage } from '../../engines/trust/schema';
 import { SealedView } from '../agreement/SealedView';
+import { getInterpreterMode, interpretDiscussion, type DiscussionTurn, type InterpreterMode } from '../../engines/conversation/semantic';
 
 export type VoiceStage =
   | 'START'
@@ -81,6 +82,15 @@ export const VoiceConversationFlow: React.FC<Props> = ({
   const [sealedPkg, setSealedPkg] = useState<ExportPackage | null>(null);
   const [rejectionSource, setRejectionSource] = useState<'borrower' | 'lender'>('borrower');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [interpreterMode, setInterpreterMode] = useState<InterpreterMode>('basic');
+  const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [analysisFailed, setAnalysisFailed] = useState(false);
+  const modeRef = useRef<InterpreterMode>('basic');
+  const consentStartedRef = useRef(false);
+  const discussionRef = useRef<DiscussionTurn[]>([]);
+  const analysisRef = useRef<AbortController | null>(null);
+  const promptRef = useRef('');
+  const retryRef = useRef<() => void>(() => {});
 
   const sessionIdRef = useRef(`voice-${Date.now()}`);
   const agreementIdRef = useRef<string | null>(null);
@@ -133,6 +143,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
   ) => {
     stageRef.current = targetStage;
     setSpokenNotice(promptText);
+    promptRef.current = promptText;
     const ctrl = voiceCtrlRef.current;
     if (!ctrl) return;
     ctrl.speak(promptText, langTagRef.current, speedRef.current, () => {
@@ -198,7 +209,21 @@ export const VoiceConversationFlow: React.FC<Props> = ({
       ctrl.speak(disclosure, langTag, readingSpeed);
     }
 
+    const statusAbort = new AbortController();
+    void getInterpreterMode(statusAbort.signal).then(mode => {
+      if (statusAbort.signal.aborted || mode === 'basic' || consentStartedRef.current || stageRef.current !== 'START') return;
+      modeRef.current = mode;
+      setInterpreterMode(mode);
+      const disclosure = isHiRef.current
+        ? (mode === 'remote' ? 'वचन आपकी बातचीत सुनता है। आवाज़ ब्राउज़र द्वारा और बातचीत का लिखा रूप बाहरी एआई सेवा द्वारा संसाधित हो सकता है। वचन इसे सहेजता नहीं है। दोनों लोग सहमति दें।' : 'वचन आपकी बातचीत सुनता है। आवाज़ ब्राउज़र द्वारा संसाधित हो सकती है। लिखा रूप आपके स्थानीय एआई मॉडल को जाता है। वचन इसे सहेजता नहीं है। दोनों लोग सहमति दें।')
+        : (mode === 'remote' ? 'Vachan listens to your discussion. Your browser may process speech online, and the written conversation is sent to an external AI service. Vachan does not save the audio or transcript. Both people, tap agree to begin.' : 'Vachan listens to your discussion. Your browser may process speech online. The written conversation is sent to your local AI model. Vachan does not save the audio or transcript. Both people, tap agree to begin.');
+      setSpokenNotice(disclosure);
+      ctrl.speak(disclosure, langTagRef.current, speedRef.current);
+    });
     return () => {
+      statusAbort.abort();
+      analysisRef.current?.abort();
+      discussionRef.current = [];
       ctrl.dispose();
       voiceCtrlRef.current = null;
     };
@@ -210,6 +235,10 @@ export const VoiceConversationFlow: React.FC<Props> = ({
     if (previousLanguageRef.current === langTag) return;
     previousLanguageRef.current = langTag;
     if (stageRef.current === 'SEALED') return;
+    analysisRef.current?.abort();
+    analysisRef.current = null;
+    setIsAnalyzing(false);
+    setAnalysisFailed(false);
     voiceCtrlRef.current?.invalidateContext();
     setLastHeardText('');
     setInterimText('');
@@ -263,6 +292,13 @@ export const VoiceConversationFlow: React.FC<Props> = ({
   })();
 
   const advanceAfterUnderstanding = (nextU: ConversationUnderstanding) => {
+    if (nextU.semanticIssue) {
+      setStage('CLARIFY');
+      const label = isHiRef.current ? 'एक शर्त साफ़ नहीं है। कृपया बताइए कि आखिर में क्या तय हुआ।' : 'One condition is unclear or cannot be recorded as stated. Please tell me what you finally agreed to.';
+      setErrorMsg(nextU.semanticIssue);
+      speakPromptAndListen(label, 'CLARIFY', true);
+      return;
+    }
     const q = getNextClarificationQuestion(nextU, isHiRef.current ? 'hi' : 'en');
     if (!q && nextU.lastError) {
       setStage('CLARIFY');
@@ -406,11 +442,66 @@ export const VoiceConversationFlow: React.FC<Props> = ({
     }
   };
 
+  // Every model call uses the full discussion, including the actual preceding
+  // questions. No per-utterance regex parsing in model mode.
+  const analyzeDiscussion = () => {
+    if (modeRef.current === 'basic' || analysisRef.current) return;
+    if (!discussionRef.current.length) {
+      advanceAfterUnderstanding(createEmptyUnderstanding());
+      return;
+    }
+    voiceCtrlRef.current?.invalidateContext();
+    const controller = new AbortController();
+    analysisRef.current = controller;
+    const currentLanguage = langTagRef.current;
+    const currentStage = stageRef.current;
+    const snapshot = discussionRef.current.map(t => ({ ...t }));
+    setIsAnalyzing(true);
+    setAnalysisFailed(false);
+    setErrorMsg(null);
+    setInterimText('');
+    setSpokenNotice(isHiRef.current ? 'आपकी बात समझ रहा हूँ…' : 'Understanding your conversation…');
+    void interpretDiscussion(snapshot, isHiRef.current ? 'hi' : 'en', controller.signal).then(next => {
+      if (controller.signal.aborted || analysisRef.current !== controller || langTagRef.current !== currentLanguage || stageRef.current !== currentStage) return;
+      analysisRef.current = null;
+      setIsAnalyzing(false);
+      understandingRef.current = next;
+      setUnderstanding(next);
+      advanceAfterUnderstanding(next);
+    }).catch(() => {
+      if (controller.signal.aborted || analysisRef.current !== controller) return;
+      analysisRef.current = null;
+      setIsAnalyzing(false);
+      setAnalysisFailed(true);
+      const msg = isHiRef.current ? 'अभी बात समझने वाली सेवा नहीं चली। आपकी बात यहीं है। फिर कोशिश करें।' : 'The conversation service did not respond. Your discussion is still here. Please try again.';
+      setErrorMsg(msg);
+      setSpokenNotice(msg);
+      voiceCtrlRef.current?.speak(msg, langTagRef.current, speedRef.current);
+    });
+  };
+  retryRef.current = analyzeDiscussion;
+
+  const finishDiscussion = () => {
+    voiceCtrlRef.current?.invalidateContext();
+    if (modeRef.current !== 'basic') {
+      analyzeDiscussion();
+    } else {
+      advanceAfterUnderstanding(understandingRef.current);
+    }
+  };
+
   const handleSpokenSegment = (text: string, via: 'voice' | 'typed' = 'voice') => {
     setErrorMsg(null);
     setLastHeardText(text);
     const curStage = stageRef.current;
+    if (analysisRef.current || sealedOnceRef.current) return;
     if (curStage === 'LISTEN' || curStage === 'CLARIFY' || curStage === 'REVIEW') inputsRef.current[via] = true;
+
+    if (modeRef.current !== 'basic' && (curStage === 'LISTEN' || curStage === 'CLARIFY' || curStage === 'REVIEW' && interpretConsent(text).intent !== 'yes')) {
+      discussionRef.current.push({ text, ...(curStage !== 'LISTEN' && promptRef.current ? { question: promptRef.current } : {}) });
+      if (curStage !== 'LISTEN') analyzeDiscussion();
+      return;
+    }
 
     if (curStage === 'LISTEN') {
       const nextU = processConversationSegment(understandingRef.current, text);
@@ -576,6 +667,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
 
   // Auto-start as soon as BOTH participants tap agree (2 taps total, zero extra Start button!)
   const handleConsentTap = (who: 'borrower' | 'lender') => {
+    consentStartedRef.current = true;
     const nextB = who === 'borrower' ? !borrowerConsent : borrowerConsent;
     const nextL = who === 'lender' ? !lenderConsent : lenderConsent;
     setBorrowerConsent(nextB);
@@ -586,6 +678,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
   };
 
   const handleCentralOrbTap = () => {
+    if (analysisRef.current || analysisFailed) return;
     if (stage === 'START') {
       if (unavailableReason) {
         setUnavailableReason(null);
@@ -640,7 +733,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
 
   const handleFallbackSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!fallbackInput.trim()) return;
+    if (!fallbackInput.trim() || analysisRef.current || analysisFailed) return;
     voiceCtrlRef.current?.invalidateContext();
     const txt = fallbackInput.trim();
     setFallbackInput('');
@@ -681,6 +774,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
   }
 
   const orbStatusLabel = (() => {
+    if (isAnalyzing) return isHi ? 'समझ रहा है…' : 'Understanding…';
     if (orbState === 'listening') return isHi ? 'सुन रहा है...' : 'Listening...';
     if (orbState === 'speaking') return isHi ? 'बोल रहा है...' : 'Speaking...';
     if (orbState === 'thinking') return isHi ? 'समझ रहा है...' : 'Understanding...';
@@ -721,7 +815,8 @@ export const VoiceConversationFlow: React.FC<Props> = ({
         <div className="vachan-central-orb-wrap">
           <button
             type="button"
-            className={`vachan-central-orb state-${orbState}`}
+            className={`vachan-central-orb state-${isAnalyzing ? 'thinking' : orbState}`}
+            disabled={isAnalyzing || analysisFailed}
             onClick={handleCentralOrbTap}
             aria-label={orbStatusLabel}
           >
@@ -739,6 +834,8 @@ export const VoiceConversationFlow: React.FC<Props> = ({
         </div>
 
         <h2 className="vachan-central-prompt">{spokenNotice}</h2>
+        {stage === 'START' && <p className="vachan-subtext">{interpreterMode === 'remote' ? (isHi ? 'बातचीत एआई सेवा' : 'Conversation AI · online') : interpreterMode === 'local' ? (isHi ? 'स्थानीय बातचीत एआई' : 'Conversation AI · local model') : (isHi ? 'सीमित बातचीत पहचान' : 'Basic speech mode · limited understanding')}</p>}
+        {analysisFailed && <button type="button" className="vachan-primary-btn" onClick={() => retryRef.current()}>{isHi ? 'फिर कोशिश करें' : 'Try again'}</button>}
 
         {lastHeardText && stage !== 'START' && (
           <p className="vachan-subtext" aria-live="polite">
@@ -817,15 +914,12 @@ export const VoiceConversationFlow: React.FC<Props> = ({
           </div>
         )}
 
-        {stage === 'LISTEN' && (
+        {stage === 'LISTEN' && !isAnalyzing && !analysisFailed && (
           <div className="vachan-secondary-row">
             <button
               type="button"
               className="vachan-primary-btn"
-              onClick={() => {
-                voiceCtrlRef.current?.invalidateContext();
-                advanceAfterUnderstanding(understanding);
-              }}
+              onClick={finishDiscussion}
             >
               {isHi ? 'बात पूरी हुई →' : 'Done talking →'}
             </button>
@@ -835,7 +929,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
           </div>
         )}
 
-        {stage === 'CLARIFY' && understanding.pendingConflict && (
+        {stage === 'CLARIFY' && !isAnalyzing && !analysisFailed && understanding.pendingConflict && (
           <div className="vachan-secondary-row">
             <button
               type="button"
@@ -864,7 +958,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
           </div>
         )}
 
-        {stage === 'REVIEW' && computedSummary && (
+        {stage === 'REVIEW' && !isAnalyzing && !analysisFailed && computedSummary && (
           <div className="vachan-step-actions">
             <p className="vachan-total-highlight">
               {formatINR(computedSummary.fin.totalPaise)}
@@ -1011,6 +1105,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
         <button
           type="button"
           className="vachan-link-btn"
+          disabled={isAnalyzing || analysisFailed}
           onClick={() => speakPromptAndListen(spokenNotice, stage, ['LISTEN', 'CLARIFY', 'REVIEW', 'COMPREHENSION', 'CONFIRM_BORROWER', 'CONFIRM_LENDER'].includes(stage), stage === 'LISTEN')}
         >
           {isHi ? 'फिर सुनें' : 'Repeat'}
@@ -1035,6 +1130,9 @@ export const VoiceConversationFlow: React.FC<Props> = ({
           type="button"
           className="vachan-link-btn danger"
           onClick={() => {
+            analysisRef.current?.abort();
+            analysisRef.current = null;
+            discussionRef.current = [];
             voiceCtrlRef.current?.invalidateContext();
             onExitToHome();
           }}
@@ -1043,7 +1141,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
         </button>
       </div>
 
-      {showTypedFallback && stage !== 'START' && (
+      {showTypedFallback && stage !== 'START' && !isAnalyzing && !analysisFailed && (
         <form onSubmit={handleFallbackSubmit} className="vachan-form vachan-fallback-drawer">
           <input
             type="text"

@@ -9,7 +9,9 @@
     "preview": "vite preview --port 3000 --host",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:coverage": "vitest run --coverage"
+    "test:coverage": "vitest run --coverage",
+    "server": "node server/interpreter.mjs",
+    "test:server": "node --test server/interpreter.test.mjs"
   },
   "dependencies": {
     "@noble/curves": "1.9.7",

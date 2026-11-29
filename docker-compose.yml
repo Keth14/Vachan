@@ -1,11 +1,32 @@
 services:
+  interpreter:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: interpreter
+    environment:
+      VACHAN_AI_URL: ${VACHAN_AI_URL:-}
+      VACHAN_AI_MODEL: ${VACHAN_AI_MODEL:-}
+      VACHAN_AI_KEY: ${VACHAN_AI_KEY:-}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3001/api/status').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
   vachan:
     build:
       context: .
       dockerfile: Dockerfile
+      target: runner
     container_name: vachan-app
     ports:
       - "3000:3000"
+    depends_on:
+      interpreter:
+        condition: service_healthy
     restart: unless-stopped
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/healthz || exit 1"]

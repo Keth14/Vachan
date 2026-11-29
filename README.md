@@ -10,7 +10,7 @@ Vachan (वचन) is a voice-first application designed for the *India Runs on 
 
 ### Docker (One-Command Startup)
 
-Vachan runs as a self-contained container with no required environment variables or backend. Install Git and Docker Desktop (or Docker Engine with Compose), then clone and start:
+Vachan starts without credentials. An optional same-origin conversation-model gateway runs alongside the app. Install Git and Docker Desktop (or Docker Engine with Compose), then clone and start:
 
 ```bash
 git clone https://github.com/Keth14/Vachan.git
@@ -26,13 +26,19 @@ Open your browser to:
 http://localhost:3000
 ```
 
-*No environment variables or `.env` files are required. Open Google Chrome for the voice experience; grant microphone permission when asked. Browser speech services may require internet connectivity. Use `docker compose down` to stop the container.*
+*No environment variables or `.env` files are required for basic mode. For genuine model-backed conversation understanding, configure the optional model below. Open Google Chrome for the voice experience; grant microphone permission when asked. Browser speech services may require internet connectivity. Use `docker compose down` to stop the container.*
 
 **Try the application:** choose **Start a conversation** for the primary voice experience, or open `http://localhost:3000/?demo=1` for a simulated conversation. In the voice flow, both participants provide consent, speak naturally, and select **Done talking** when finished. Vachan asks for missing information, reads the proposed agreement, and obtains separate confirmations. Physical microphone recognition and unrestricted conversation understanding are not guaranteed.
 
 Historical development screenshots are archived in [the pre-cleanup Git snapshot](https://github.com/Keth14/Vachan/tree/53cb8daa7c49cb3fda39dfdaf834cdf318427c36/screenshots). The remaining screenshots show the conversation-first UI during its development, not a new physical-device validation.
 
 ---
+
+## Optional conversation AI (recommended for natural discussion)
+
+Basic mode is a limited rule-based fallback; it is not the intended intelligent experience. Configure a multilingual instruction model via a local OpenAI-compatible server (e.g. Ollama) or a hosted provider. Copy `.env.example` to `.env` and set `VACHAN_AI_URL` (full chat-completions endpoint), `VACHAN_AI_MODEL`, and, if required, `VACHAN_AI_KEY`. Restart with `docker compose up --build -d`. The app displays the mode before consent. The API key stays in the gateway process, never in browser assets. For a local model, install it separately and ensure the server is reachable from Docker. No model weights are bundled. Do not expose a paid provider gateway to the public without external access controls; the built-in rate limit is only a basic safeguard.
+
+The model reads the whole discussion and the actual clarification questions, proposing only evidence-backed terms. Financial arithmetic, mandatory review, participant confirmation, signing and verification remain deterministic. The app sends the transcript to the selected provider after disclosure and separate participant consent; the provider's processing/retention policies apply. No transcript is stored by Vachan's gateway. Model outputs are provisional, can be wrong, and must be confirmed.
 
 ## 2. Local Development
 
@@ -70,7 +76,7 @@ npm run preview
 
 ## 3. Technology & Dependencies
 
-Vachan adheres to a strictly audited, minimal dependency allowlist with zero backend, zero database, zero external APIs, and zero CDN dependencies.
+The basic mode retains a minimal dependency allowlist and no database or CDN dependencies. The optional Node gateway contacts only the configured model endpoint.
 
 ### Runtime Dependencies
 
@@ -93,6 +99,7 @@ Vachan adheres to a strictly audited, minimal dependency allowlist with zero bac
 | Agreement ID (UUID v4) generation | `crypto.getRandomValues()` | Fully offline, works on plain HTTP |
 | Typed interaction | Local React application | Fully offline |
 | Draft recovery | Browser `localStorage` (`vachan.draft.v1`) | Fully offline, stored **unencrypted** (24h TTL) |
+| Semantic conversation extraction (optional) | Local or configured hosted chat-completions model | Server/model availability; remote use requires consent and connectivity |
 | Speech recognition | Browser Speech Recognition API | Requires Chromium + HTTPS or `localhost`; browser vendor speech service may require network |
 | Speech synthesis | Browser Speech Synthesis API | Depends on voices installed on device |
 
@@ -120,7 +127,7 @@ Vachan adheres to a strictly audited, minimal dependency allowlist with zero bac
 
 Vachan enforces defense-in-depth through architectural constraints:
 
-1. **Zero Runtime Network Calls:** The application makes no `fetch`, `XMLHttpRequest`, `WebSocket`, or beacon calls.
+1. **Controlled network access:** Browser requests are same-origin. The optional gateway calls the operator-configured model endpoint after participant consent; basic mode makes no model calls. Browser speech services may connect online.
 2. **Strict Content Security Policy (CSP):**
    ```text
    default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none';

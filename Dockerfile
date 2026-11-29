@@ -15,6 +15,14 @@ COPY src ./src
 # Typecheck and build production bundle
 RUN npm run build
 
+# Optional conversation model gateway (no credentials in the image)
+FROM node:20.18.0-alpine3.20 AS interpreter
+WORKDIR /app
+COPY --chown=node:node server ./server
+USER node
+EXPOSE 3001
+CMD ["node", "server/interpreter.mjs"]
+
 # Stage 2: Production runtime with non-root Nginx
 FROM nginxinc/nginx-unprivileged:1.27.2-alpine AS runner
 

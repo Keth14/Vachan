@@ -35,6 +35,7 @@ export interface ConversationUnderstanding {
   pendingConflict?: ConversationConflict;
   lastError?: string;
   repaymentUnresolved?: boolean;
+  semanticIssue?: string;
 }
 
 export function createEmptyUnderstanding(): ConversationUnderstanding {

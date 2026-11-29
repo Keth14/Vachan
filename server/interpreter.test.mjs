@@ -1,0 +1,58 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createApi, readConfig, validateRequest } from './interpreter.mjs';
+
+const config = { url: 'https://provider.example/chat/completions', model: 'test-model', key: 'not-a-real-key', local: false };
+const turn = { text: 'Ravi, I will give you two thousand. You return twenty two hundred in six months.' };
+const request = { language: 'en', turns: [turn] };
+async function usingApi(opts, fn) {
+  const server = createApi(opts);
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  try { await fn('http://127.0.0.1:' + server.address().port); }
+  finally { await new Promise(resolve => server.close(resolve)); }
+}
+test('no key/model required to run; disabled mode never sends speech', async () => {
+  await usingApi({ config: null, fetcher: () => { throw Error('must not call provider'); } }, async base => {
+    assert.deepEqual(await (await fetch(base + '/api/status')).json(), { mode: 'basic' });
+    assert.equal((await fetch(base + '/api/interpret', { method: 'POST', body: '{}' })).status, 503);
+  });
+});
+test('config rejects insecure remote endpoints and credentials embedded in URL', () => {
+  assert.equal(readConfig({ VACHAN_AI_URL: 'http://example.com/api', VACHAN_AI_MODEL: 'x' }), null);
+  assert.equal(readConfig({ VACHAN_AI_URL: 'https://secret@example.com/api', VACHAN_AI_MODEL: 'x' }), null);
+  assert.equal(readConfig({ VACHAN_AI_URL: 'http://host.docker.internal:11434/v1/chat/completions', VACHAN_AI_MODEL: 'x' }).local, true);
+  assert.equal(readConfig({ VACHAN_AI_URL: 'https://example.com/api', VACHAN_AI_MODEL: 'x' }).local, false);
+});
+test('forwards all contextual turns with server-side authorization and parses only JSON', async () => {
+  const proposal = { principalRupees: { value: '2000', quote: 'two thousand' } };
+  let seen = 0;
+  await usingApi({ config, fetcher: async (url, init) => {
+    seen++;
+    assert.equal(url, config.url);
+    assert.equal(init.headers.Authorization, 'Bearer ' + config.key);
+    const body = JSON.parse(init.body);
+    assert.equal(body.model, 'test-model');
+    assert.equal(body.messages[0].role, 'system');
+    assert.deepEqual(JSON.parse(body.messages[1].content), { ...request, turns: [turn, { text: 'Yes, all of it', question: 'Did you receive the full amount?' }] });
+    return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(proposal) } }] }));
+  } }, async base => {
+    assert.deepEqual(await (await fetch(base + '/api/status')).json(), { mode: 'remote' });
+    const r = await fetch(base + '/api/interpret', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...request, turns: [turn, { text: 'Yes, all of it', question: 'Did you receive the full amount?' }] }) });
+    assert.equal(r.status, 200);
+    assert.deepEqual(await r.json(), proposal);
+  });
+  assert.equal(seen, 1);
+});
+test('rejects cross-site, malformed, oversized and throttled requests without calling provider', async () => {
+  let seen = 0;
+  await usingApi({ config, maxPerMinute: 2, fetcher: async () => { seen++; return new Response('bad JSON'); } }, async base => {
+    const post = (body, headers = {}) => fetch(base + '/api/interpret', { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body });
+    assert.equal((await post('{}', { 'Sec-Fetch-Site': 'cross-site' })).status, 403);
+    assert.equal((await post('{}')).status, 400);
+    assert.equal((await post(JSON.stringify(request))).status, 502);
+    assert.equal((await post(JSON.stringify(request))).status, 429);
+    assert.equal(seen, 1);
+  });
+  assert.throws(() => validateRequest({ language: 'en', turns: [{ text: 'x'.repeat(4001) }] }));
+  assert.throws(() => validateRequest({ language: 'en', turns: Array.from({ length: 10 }, () => ({ text: 'x'.repeat(3000) })) }));
+});

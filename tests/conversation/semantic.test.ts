@@ -1,0 +1,58 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { decodeProposal, getInterpreterMode, interpretDiscussion, type DiscussionTurn } from '../../src/engines/conversation/semantic';
+import { getNextClarificationQuestion } from '../../src/engines/conversation/understanding';
+import { calculateFinance } from '../../src/engines/finance/finance';
+
+const turns: DiscussionTurn[] = [
+  { text: 'Arun bhai, two thousand is enough for my seeds.' },
+  { text: 'Theek hai Ravi, take it now.' },
+  { text: 'After six months, I will give you two hundred more.' },
+  { text: 'Yes, I got the full amount.', question: 'Did you get all the money?' },
+];
+const f = (value: string, quote: string) => ({ value, quote });
+const raw = { lender: f('Arun', 'Arun bhai'), borrower: f('Ravi', 'Ravi'), principalRupees: f('2000', 'two thousand'), extraRupees: f('200', 'two hundred more'), months: f('6', 'six months'), receipt: f('received_in_full', 'Yes, I got the full amount.') };
+afterEach(() => vi.unstubAllGlobals());
+describe('Model interpretation is provisional, contextual, and validated', () => {
+  it('accepts evidence from across speakers and turns without inventing a percentage', () => {
+    const u = decodeProposal(raw, turns);
+    expect(u.parties.lenderName).toBe('Arun');
+    expect(u.parties.borrowerName).toBe('Ravi');
+    expect(getNextClarificationQuestion(u, 'en')).toBeNull();
+    expect(calculateFinance(u.terms as Parameters<typeof calculateFinance>[0]).totalPaise).toBe(220000);
+    expect(u.segments).toEqual(turns.map(t => t.text));
+  });
+  it('does not accept quotes from assistant questions, forged quotes or unexpected fields', () => {
+    expect(() => decodeProposal({ ...raw, principalRupees: f('9000', 'nine thousand') }, turns)).toThrow();
+    expect(() => decodeProposal({ ...raw, receipt: f('received_in_full', 'Did you get all the money?') }, turns)).toThrow();
+    expect(() => decodeProposal({ ...raw, confirmed: true }, turns)).toThrow();
+  });
+  it('rejects invalid values, duplicate roles, conflicting repayment types and fractional durations', () => {
+    expect(() => decodeProposal({ ...raw, principalRupees: f('2e3', 'two thousand') }, turns)).toThrow();
+    expect(decodeProposal({ ...raw, borrower: f('Arun', 'Arun bhai') }, turns).parties.roleConflict).toBe(true);
+    expect(decodeProposal({ ...raw, totalRupees: f('500', 'two hundred more') }, turns).repaymentUnresolved).toBe(true);
+    expect(decodeProposal({ ...raw, percent: f('2', 'two hundred more') }, turns).repaymentUnresolved).toBe(true);
+    expect(decodeProposal({ ...raw, months: f('0.5', 'six months') }, turns).terms.durationMonths).toBeUndefined();
+    expect(decodeProposal({ ...raw, lender: null, borrower: null }, turns).parties).toEqual({ lenderName: undefined, borrowerName: undefined });
+  });
+  it('supports explicitly stated percentage and no-interest terms only', () => {
+    const t = [...turns, {text: '2 percent each month on the original amount only'}, {text:'no interest'}];
+    const u = decodeProposal({ ...raw, extraRupees: null, percent:f('2','2 percent'), period:f('month','each month'), method:f('simple','original amount only') }, t);
+    expect(u.terms).toMatchObject({ rateBps:200,ratePeriod:'month',method:'simple' });
+    expect(u.terms.fixedRepaymentPaise).toBeUndefined();
+    expect(decodeProposal({ ...raw, extraRupees:null, percent:f('0','no interest') },t).terms).toMatchObject({rateBps:0,ratePeriod:'none',method:'none'});
+  });
+  it('preserves unsupported conditions as a blocker and does not auto-complete', () => {
+    const t = [...turns, { text: 'I will repay every week in instalments.' }];
+    expect(decodeProposal({ ...raw, issue:f('Instalments are not supported. What is the single final repayment?', 'every week in instalments') }, t).semanticIssue).toContain('Instalments');
+  });
+  it('discovers configuration, forwards whole discussion and rejects failed service calls', async () => {
+    const fetcher = vi.fn().mockResolvedValueOnce({ok:true,json:async()=>({mode:'remote'})}).mockResolvedValueOnce({ok:true,json:async()=>raw}).mockResolvedValueOnce({ok:false}).mockRejectedValueOnce(new Error('offline'));
+    vi.stubGlobal('fetch', fetcher);
+    expect(await getInterpreterMode()).toBe('remote');
+    const signal = new AbortController().signal;
+    expect((await interpretDiscussion(turns,'en',signal)).terms.fixedRepaymentPaise).toBe(220000);
+    expect(JSON.parse(fetcher.mock.calls[1][1].body)).toEqual({turns,language:'en'});
+    await expect(interpretDiscussion(turns,'en',signal)).rejects.toThrow();
+    expect(await getInterpreterMode()).toBe('basic');
+  });
+});
