@@ -9,6 +9,7 @@ import type {
 } from './types';
 
 export type UnderstandingTarget =
+  | 'semantic'
   | 'conflict'
   | 'parties'
   | 'parties_lender'
@@ -35,6 +36,7 @@ export interface ConversationUnderstanding {
   pendingConflict?: ConversationConflict;
   lastError?: string;
   repaymentUnresolved?: boolean;
+  semanticBlock?: 'installments' | 'partial_receipt' | 'non_month_term' | 'other';
 }
 
 export function createEmptyUnderstanding(): ConversationUnderstanding {
@@ -339,6 +341,7 @@ export function processConversationSegment(
   // 3. Extract financial terms via frozen language engine
   const expectedField: ClarifyField | undefined =
     expectedTarget &&
+    expectedTarget !== 'semantic' &&
     expectedTarget !== 'conflict' &&
     expectedTarget !== 'parties' &&
     expectedTarget !== 'parties_lender' &&
@@ -493,6 +496,11 @@ export function getNextClarificationQuestion(
 ): ClarificationPrompt | null {
   const isHi = lang === 'hi';
 
+  if (u.semanticBlock) {
+    return {target:'semantic',text:isHi
+      ? 'इस समझौते की एक शर्त अभी वचन में समर्थित नहीं है। वचन केवल पूरे महीनों के बाद एक बार वापसी और पूरे पैसे की प्राप्ति या अभी प्राप्ति बाकी होने का रिकॉर्ड बना सकता है। यदि यह आपकी सहमति नहीं है, तो बाहर निकलें।'
+      : 'One term is not supported yet. Vachan can record a single repayment after whole months, with money received in full or not yet received. If that is not your agreement, exit without saving.'};
+  }
   if (u.pendingConflict) {
     const c = u.pendingConflict;
     let existingLabel = String(c.existingValue);
@@ -524,10 +532,8 @@ export function getNextClarificationQuestion(
 
   if (u.parties.roleConflict || (!u.parties.lenderName && !u.parties.borrowerName)) {
     return {
-      target: 'parties',
-      text: isHi
-        ? 'कृपया साफ बताइए: पैसा कौन दे रहा है और कौन उधार ले रहा है?'
-        : 'Who is lending the money, and who is borrowing it?',
+      target: u.parties.roleConflict ? 'parties' : 'parties_lender',
+      text: isHi ? 'पैसा कौन दे रहा है?' : 'Who is giving the money?',
     };
   }
 
@@ -633,7 +639,7 @@ export function buildSpokenAgreementSummary(params: {
 
   if (lang === 'hi') {
     const interestLine =
-      params.fixedRepaymentPaise !== undefined ? 'वापसी की कुल रकम तय है। कोई अलग प्रतिशत तय नहीं हुआ है।' : rateBps === 0
+      params.fixedRepaymentPaise !== undefined ? '' : rateBps === 0
         ? 'इस पर कोई अतिरिक्त ब्याज नहीं है।'
         : `ब्याज दर ${rateBps / 100} प्रतिशत ${ratePeriod === 'month' ? 'प्रति माह' : 'प्रति वर्ष'} (${method === 'simple' ? 'साधारण ब्याज' : 'चक्रवृद्धि मासिक'}) है।`;
     const disbLine =
@@ -644,7 +650,7 @@ export function buildSpokenAgreementSummary(params: {
   }
 
   const interestLine =
-    params.fixedRepaymentPaise !== undefined ? 'The total repayment is fixed. No separate percentage was agreed.' : rateBps === 0
+    params.fixedRepaymentPaise !== undefined ? '' : rateBps === 0
       ? 'There is no additional interest.'
       : `The interest is ${rateBps / 100} percent per ${ratePeriod} (${method === 'simple' ? 'simple interest' : 'compound monthly'}).`;
   const disbLine =

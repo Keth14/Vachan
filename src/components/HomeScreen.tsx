@@ -1,6 +1,7 @@
 import React from 'react';
 import type { PersistedDraft } from '../engines/draft/draft';
 import { formatINR } from '../engines/conversation/formatting';
+import { MicSymbol } from './voice/MicSymbol';
 
 export type ScreenId = 'home' | 'voice' | 'create' | 'demo' | 'verify';
 
@@ -26,8 +27,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       ? 'हर वादे का एक पक्का हिसाब होना चाहिए।'
       : 'Every promise deserves a record.',
     subtitle: isHi
-      ? 'बोलकर तय किया गया आपसी ऋण — दोनों पक्षों की स्पष्ट सहमति और डिजिटल सुरक्षा के साथ।'
-      : 'A voice-first record of a spoken personal loan — transparent, mutually confirmed, and independently verifiable.',
+      ? 'आपस में बात करें। वचन आपकी सहमति का रिकॉर्ड बनाएगा।'
+      : 'Talk together. Vachan records what you agree.',
     actions: {
       create: {
         title: isHi ? '1. नया वचन बनाएँ' : '1. Make an agreement',
@@ -103,7 +104,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           onClick={() => onNavigate('voice')}
           aria-label={isHi ? 'बातचीत शुरू करें' : 'Start a conversation'}
         >
-          <span className="vachan-mic-hero-orb" aria-hidden="true">🎤</span>
+          <span className="vachan-mic-hero-orb" aria-hidden="true"><MicSymbol/></span>
           <span className="vachan-mic-hero-title">
             {isHi ? 'बातचीत शुरू करें' : 'Start a conversation'}
           </span>
@@ -118,7 +119,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       <nav className="vachan-actions" aria-label="Primary actions">
         <button
           type="button"
-          className="vachan-action-card primary-card"
+          className="vachan-action-card"
           onClick={() => onNavigate('create')}
         >
           <div className="vachan-card-content">

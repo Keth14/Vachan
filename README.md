@@ -1,16 +1,12 @@
-# वचन · Vachan v0.1
+# वचन · Vachan
 
-> **Every promise deserves a record.**
+> Every promise deserves a record.
 
-Vachan (वचन) is a voice-first application designed for the *India Runs on Voice* hackathon (by Scaler and Wispr) that helps two people understand, confirm, preserve, and independently verify a spoken personal-loan agreement.
+Vachan helps two people record a spoken personal-loan agreement without filling a form. Both consent to the discussion, speak naturally, and let Vachan extract provisional terms, ask for missing details, read the agreement, and obtain separate confirmations. The resulting signed JSON can be independently verified.
 
----
+## Run from GitHub
 
-## 1. Quick Start
-
-### Docker (One-Command Startup)
-
-Vachan runs as a self-contained container with no required environment variables or backend. Install Git and Docker Desktop (or Docker Engine with Compose), then clone and start:
+Install Git and Docker Desktop (or Docker Engine + Compose).
 
 ```bash
 git clone https://github.com/Keth14/Vachan.git
@@ -18,184 +14,59 @@ cd Vachan
 docker compose up --build -d
 ```
 
-If you already have a local checkout, run `git pull --ff-only origin main` and `docker compose up --build -d` from that directory.
-
-Open your browser to:
-
-```text
-http://localhost:3000
-```
-
-*No environment variables or `.env` files are required. Open Google Chrome for the voice experience; grant microphone permission when asked. Browser speech services may require internet connectivity. Use `docker compose down` to stop the container.*
-
-**Try the application:** choose **Start a conversation** for the primary voice experience, or open `http://localhost:3000/?demo=1` for a simulated conversation. In the voice flow, both participants provide consent, speak naturally, and select **Done talking** when finished. Vachan asks for missing information, reads the proposed agreement, and obtains separate confirmations. Physical microphone recognition and unrestricted conversation understanding are not guaranteed.
-
-Historical development screenshots are archived in [the pre-cleanup Git snapshot](https://github.com/Keth14/Vachan/tree/53cb8daa7c49cb3fda39dfdaf834cdf318427c36/screenshots). The remaining screenshots show the conversation-first UI during its development, not a new physical-device validation.
-
----
-
-## 2. Local Development
-
-### Prerequisites
-
-- Node.js 18+ (tested on Node.js 20 and 22)
-- npm 9+
-
-### Commands
+Open **http://localhost:3000** in Chrome (localhost or HTTPS is required for microphone access). No API key is required by default. The first launch downloads a local Qwen3 4B Instruct model (about 2.5 GB) and multilingual Whisper small model (several hundred MB), plus Docker images. It needs internet for these initial downloads and adequate RAM/CPU (recommend at least 8 GB available to Docker). The interface and demo become available separately from model readiness. CPU inference is slower than a hosted model; first use may take several minutes to prepare.
 
 ```bash
-# Install dependencies (pinned lockfile)
-npm ci
-
-# Start development server
-npm run dev
-
-# Run TypeScript typecheck
-npm run typecheck
-
-# Run unit tests (non-interactive Vitest)
-npm test
-
-# Run unit test coverage report
-npm run test:coverage
-
-# Build production bundle
-npm run build
-
-# Preview production build locally on port 3000
-npm run preview
+docker compose ps
+docker compose logs -f model-init speech
+docker compose down
 ```
 
----
+Cached model files remain in named Docker volumes unless removed explicitly. Run `git pull --ff-only origin main` and rebuild for updates. Open `http://localhost:3000/?demo=1` for the clearly simulated offline example.
 
-## 3. Technology & Dependencies
+## The actual conversation
 
-Vachan adheres to a strictly audited, minimal dependency allowlist with zero backend, zero database, zero external APIs, and zero CDN dependencies.
+1. Select Hindi or English and **Start a conversation**. Both participants consent to speech processing.
+2. Put the phone between you and talk normally. The initial recording does not stop on a natural pause. Pause or finish explicitly.
+3. Vachan transcribes and interprets the whole discussion. It asks for unresolved terms and listens to replies. It never silently fills a missing interest rate, guesses who a voice belongs to, or treats silence as agreement.
+4. It reads the proposed terms. Either person can correct them. The borrower takes the phone for a comprehension check and explicit confirmation, then hands it to the lender for their confirmation.
+5. Save the signed record, and compare fingerprints. Import a record through Verify to check integrity.
 
-### Runtime Dependencies
+Use **Mute voice** or **Stop speaking** independently of the microphone. A limited browser-speech or typed fallback remains available; it is not the same as model-backed conversation understanding.
 
-| Package | Version | Purpose |
-|---|---|---|
-| `react` | `18.3.1` | Declarative user interface |
-| `react-dom` | `18.3.1` | DOM renderer for React |
-| `zod` | `3.24.2` | Strict schema validation for records and envelopes |
-| `decimal.js` | `10.6.0` | 50-digit deterministic financial arithmetic |
-| `@noble/curves` | `1.9.7` | Bundled, standalone ECDSA P-256 curve cryptography |
-| `@noble/hashes` | `1.8.0` | Bundled, standalone SHA-256 hashing |
+## Local and configured AI providers
 
-### Runtime Capability Matrix
+The default server uses Ollama with `qwen3:4b-instruct` and faster-whisper `small`, on CPU, with no mandatory key. To use a separately configured OpenAI-compatible text or transcription provider, copy `.env.example` to `.env` and set its provider URL, model and credentials. Never commit keys. The browser receives no provider keys. Remote-mode processing is disclosed before consent. The service's provider may retain inputs under its own terms. Do not expose a paid-key backend publicly without appropriate access control and cost limits.
 
-| Function | Depends on | Runtime Requirement |
-|---|---|---|
-| Financial calculations | Local deterministic code | Fully offline |
-| Canonicalization & schema validation | Local deterministic code | Fully offline |
-| Cryptographic signing & verification | Bundled `@noble/*` libraries | Fully offline, works on plain HTTP |
-| Agreement ID (UUID v4) generation | `crypto.getRandomValues()` | Fully offline, works on plain HTTP |
-| Typed interaction | Local React application | Fully offline |
-| Draft recovery | Browser `localStorage` (`vachan.draft.v1`) | Fully offline, stored **unencrypted** (24h TTL) |
-| Speech recognition | Browser Speech Recognition API | Requires Chromium + HTTPS or `localhost`; browser vendor speech service may require network |
-| Speech synthesis | Browser Speech Synthesis API | Depends on voices installed on device |
+The model receives only the discussion and clarification context, proposes structured terms with supporting transcript quotes, and cannot consent, sign or compute agreement totals. The browser validates the proposal; exact money calculation, schema validation, term binding, confirmation, ECDSA signing and independent verification remain deterministic.
 
-*Offline qualification:* Once loaded, all financial calculations, canonicalization, digital signing, typed input, simulated demo mode (`?demo=1`), and independent verification operate completely offline with zero network connectivity or API cost. Natural voice recognition relies on the browser's native Web Speech API, which may connect to browser vendor speech services (requiring network access and subject to vendor availability).
+Native device speech synthesis is preferred, with local eSpeak fallback when matching voices are missing.
 
----
+## Financial scope and limitations
 
-## 4. Architecture & How to Use Vachan
+- Single-repayment personal loans after 1–120 whole months from full receipt, ₹100–₹1 crore principal. Fixed total or extra amount, no interest, or explicit simple/monthly compounding percentage arrangements. No instalments, partial disbursements, collateral, late fees or arbitrary dates. Unsupported material terms must not be silently changed into supported ones.
+- Hindi, English and mixed-language input are intended; names, accents, noise and code-switching can still be transcribed or interpreted incorrectly. Model output is provisional, not a guarantee of correctness. Participants must hear and confirm the actual terms.
+- Names are self-declared; the app does not distinguish or authenticate speakers. The signature verifies record integrity against an embedded key, not legal identity or a trusted clock. Compare copies. Vachan is not legal or financial advice.
+- Audio and conversation text are processed in memory and not intentionally stored by Vachan. Browser-based fallback may use the browser vendor's speech service. The legacy draft path saves an unencrypted limited draft in browser local storage for up to 24 hours. No mandatory accounts or analytics.
 
-### Core Modules (`src/engines/`)
-- **`finance/`**: Exact 50-digit `decimal.js` arithmetic in integer paise, overflow guard (`E_OVERFLOW`), comparison figures (`Comparison, not agreed`).
-- **`language/`**: Deterministic English, Devanagari Hindi, and Romanized Hindi/Hinglish parser (no LLM, no network).
-- **`conversation/`**: 16-state pure reducer, revision-guarded confirmation resets, isolated ECDSA P-256 sealing, and `inputMode` provenance (tracked across financial terms and confirmations).
-- **`trust/`**: Strict canonical JSON, SHA-256, ECDSA P-256 (`{ lowS: true }`), and 9-step zero-throw `verifyPackage()`.
-- **`draft/` & `voice/` & `demo/`**: Zod-validated `localStorage` draft recovery (`resumeTarget`), Web Speech controller with typed fallback, and `?demo=1` simulated walkthrough.
+## Validation and development
 
-### Example Agreement & Verification Walkthrough
-1. **Try the Demo:** Open `http://localhost:3000/?demo=1` (or click **2. Experience Vachan**) to run a customizable walkthrough (default: `₹17,850` at `1.75%` monthly simple interest for `7 months` → `₹20,036.63` total) driven by the real parser, finance, and signing engines.
-2. **Download & Verify:** On the sealed screen, click **Download signed record** (`vachan-<id>.json`), then open **3. Verify an agreement** in a fresh tab/session and import the file to verify `Integrity verified.`
-3. **Test Tampering:** On the sealed or verify screen, click **Try tampering**, change any amount (e.g. `25000`), and click **Verify again** to observe `Tampering detected: E_HASH_MISMATCH`.
+```bash
+npm ci
+npm run typecheck
+npm run build
+npm test
+npm run test:coverage
+```
 
----
+GitHub Actions runs the test suite and a separate Docker/model/browser acceptance workflow on synthetic fictional conversations. Physical-device acoustic validation and testing with the intended users remain necessary before claiming real-world accessibility. The simulated demo is not evidence of live speech recognition.
 
-## 5. Security Architecture
+- Source: `src/engines/conversation`, `src/engines/voice`, `src/engines/finance`, `src/engines/trust`.
+- Server: `server/semantic.mjs`, `asr/transcribe.py`.
+- Record schema 0.1 remains verifiable; 0.2 adds an authoritative fixed repayment total. No invented percentage is used for a fixed repayment.
+- [PRODUCT_REVISION.md](PRODUCT_REVISION.md) supersedes earlier conflicting interaction requirements. [SPEC.md](SPEC.md) and [REVIEW.md](REVIEW.md) preserve the engineering history; they are not evidence that later voice changes passed physical-device tests.
+- [Earlier UI evidence](https://github.com/Keth14/Vachan/tree/53cb8daa7c49cb3fda39dfdaf834cdf318427c36/screenshots) is historical, not current live validation.
 
-Vachan enforces defense-in-depth through architectural constraints:
+## Development disclosure
 
-1. **Zero Runtime Network Calls:** The application makes no `fetch`, `XMLHttpRequest`, `WebSocket`, or beacon calls.
-2. **Strict Content Security Policy (CSP):**
-   ```text
-   default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none';
-   ```
-   *Note: Zero inline styles or eval are used in production; all assets and fonts are self-hosted.*
-3. **No Dynamic Code Execution:** Prohibits `eval`, `new Function`, `dangerouslySetInnerHTML`, and inline event attributes.
-4. **Ephemerality of Private Keys:** Private signing keys are generated in session memory using `crypto.getRandomValues()` and are never stored in `localStorage`, cookies, or exported packages.
-5. **No Secrets or Tracking:** No analytics, trackers, telemetry, or third-party SDKs.
-
----
-
-## 6. Known Limitations
-
-In compliance with SPEC Section 24, Vachan states its limitations transparently:
-
-- **Self-Declared Identity:** Participant names are entered or spoken as self-declarations. Vachan does not perform KYC or verify government identities.
-- **Key-Bound Integrity:** A verified signature proves the package has not been altered since being signed by the embedded key. Parties should compare the agreement fingerprint (`XXXX · XXXX · XXXX`) with each other.
-- **Device Timestamps:** Timestamps reflect device-reported clocks and do not represent trusted cryptographic time-stamping authority (TSA).
-- **Voice Recognition Dependency:** Browser-based speech recognition requires Chromium browsers and active speech service support. Accents and noisy environments may require using the built-in typed fallback.
-- **Draft Storage:** Saved drafts in `localStorage` are stored unencrypted in the user's browser.
-- **Legal Standing:** Vachan records spoken intentions. It is not a licensed financial institution, escrow agent, or legal counsel.
-- **Loan Scope:** v0.1 supports single-payment personal loans with duration measured in whole months starting from receipt of funds. Instalments, collateral, and late fees are out of scope.
-
----
-
-## 7. AI-Assisted Development Disclosure
-
-Vachan v0.1 has been built with transparent AI collaboration:
-
-- **Antigravity (Google DeepMind):** Initial lead developer — implementation, integration, testing, and debugging.
-- **ChatGPT (OpenAI):** Project coordinator, product architect, creative director, architecture reviewer, and developer of the fixed-repayment and voice-confirmation corrections.
-- **Claude (Anthropic):** Independent technical, mathematical, and cryptographic reviewer; author of test vectors and verification fixtures.
-- **Gemini (Google):** Multilingual Hindi evaluation, market research, and simulated judging.
-- **Saketh (Founder):** Final decision-making authority, vision, and competition submission ownership.
-
----
-
-## 8. License
-
-Application source code is proprietary to the Vachan team for the *India Runs on Voice* competition.
-Bundled fonts (`Noto Sans`, `Noto Sans Devanagari`) are licensed under the SIL Open Font License 1.1 (see [`LICENSE-FONTS`](./LICENSE-FONTS)).
-
----
-
-## 9. Voice, Draft Recovery & Simulated Demo Mode
-
-### Voice Capabilities & Browser Requirements
-- **Speech Recognition (`SpeechRecognition` / `webkitSpeechRecognition`)** and **Speech Synthesis (`speechSynthesis`)** are integrated in [`src/engines/voice/`](./src/engines/voice/) (`capabilities.ts`, `voiceController.ts`).
-- **Secure-context gating:** Voice input requires HTTPS or `localhost`/`127.0.0.1` (`isSecureContext`) plus `SpeechRecognition`/`webkitSpeechRecognition`. On HTTP LAN IPs, unsupported browsers (e.g., Firefox/Safari without recognition), or denied microphone permissions, Vachan displays a clear fallback notice and routes seamlessly to typed input.
-- **Conversation-first voice flow:** After explicit consent, the app listens during the conversation and gathers provisional terms across utterances. Recognition and synthesis are mutually exclusive. Participants can pause listening, finish talking, stop speech, or mute Vachan's voice. Missing or conflicting details require clarification; the final terms are reviewed and each participant confirms separately.
-- **Typed fallback:** The separate agreement workflow retains editable transcript review and manual controls when needed.
-
-### Draft Persistence & Recovery (`vachan.draft.v1`)
-- Live-mode progress is persisted unencrypted in `localStorage` under `vachan.draft.v1` with a 24-hour TTL (`DRAFT_TTL_MS`), validated strictly by Zod (`DraftSchema`) in [`src/engines/draft/draft.ts`](./src/engines/draft/draft.ts).
-- Resuming a draft always requires **fresh participant consent** (`START_RECOVERY_CONSENT`) before routing to `resumeTarget(draft)` (`PARTIES`, `CLARIFY`, `DISBURSEMENT`, or `REVIEW`).
-- Demo mode (`mode: 'demo'`) never reads, writes, or clears `localStorage`.
-
-### Simulated Demo Mode (`Experience Vachan` / `?demo=1`)
-- Accessible from **2. Experience Vachan** on the Home screen or directly via `/?demo=1`.
-- Allows customizing Lender, Borrower, Principal, Rate (including `0%` zero-interest), and Duration, then drives the **real** `conversationReducer`, `extractTerms`, `calculateFinance`, and ECDSA P-256 `sealAgreement` pipeline (`mode: 'demo'`).
-- Sealed demo records carry `mode: 'demo'` and display **Simulated / Demo record** in both the sealed view and the independent verifier.
-
----
-
-## 10. Pass 5: Integration Hardening, Visual Polish, Accessibility & Dark Theme
-
-- **Part A Hardening:**
-  - Centralized rate/period/method invariant normalization (`normalizeRateTermInvariants`) in `src/engines/conversation/reducer.ts` so resolving a `0%` → positive rate conflict clears incompatible `'none'` values and routes to `CLARIFY` instead of throwing `FinanceValidationError`.
-  - Hardened `SEALING_SUCCEEDED` to independently run `verifyPackage()`, verify `mode`, `activeAgreementId`, `parties`, finalized `confirmations`, and `sealingAttempt`.
-  - Synchronized `reviewSnapshot.revision` on `RETURN_TO_REVIEW_FROM_REJECTED` and added a top-level recovery [`ErrorBoundary`](./src/components/ErrorBoundary.tsx) that preserves downloaded files and never fabricates sealing status.
-- **Visual Design & Dark Theme (SPEC 14 & 15):**
-  - Removed development-stage badges from the public Home screen.
-  - Added automatic `prefers-color-scheme: dark` theme in [`src/design-system/tokens.css`](./src/design-system/tokens.css) (`#121D17` canvas, `#1B2B23` surface, `#EDE9DD` ink, `#93D2B5` primary, decorative `#C38D54` accent).
-  - Calm `350ms` transitions, breathing voice orb states, `>= 18px` base typography, `>= 44x44px` touch targets, and `prefers-reduced-motion` support.
-
-### Fixed repayment (conversation-first revision)
-
-The voice conversation accepts an explicitly stated total, for example “I gave you 2,000, you give me back 2,200”, or a stated extra amount, such as “extra 500”. These create a fixed-repayment record (`vachan.agreement/0.2`), rather than inventing a percentage. The original `0.1` records remain verifiable. In 0.2 the `fixedRepaymentPaise` field is authoritative; the legacy rate/method fields are zero/none placeholders and do not mean the loan has no extra cost. The finance engine independently computes the difference, and the signed record binds the fixed amount. This is a bounded phrase-based interpreter, not unrestricted semantic understanding. Physical microphone performance still requires device testing.
+Original concept and final product decisions: founder. Initial implementation and engineering: Antigravity. Architecture, review and subsequent fixed-repayment, conversation-model and speech implementation: ChatGPT. Independent technical review: Claude. Research and multilingual evaluation: Gemini. Application source is proprietary to the Vachan team for the India Runs on Voice competition. Bundled Noto fonts use the SIL Open Font License 1.1; see LICENSE-FONTS. Local Qwen3 model is Apache 2.0; Whisper model and runtime dependencies retain their respective upstream licenses.

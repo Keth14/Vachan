@@ -1,0 +1,78 @@
+name: Conversation runtime acceptance
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: ["main"]
+    paths:
+      - 'server/**'
+      - 'asr/**'
+      - 'src/**'
+      - 'docker-compose.yml'
+      - 'nginx.conf'
+      - 'tests/runtime/**'
+      - '.github/workflows/semantic-runtime.yml'
+permissions:
+  contents: read
+concurrency:
+  group: conversation-runtime-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  runtime:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Build and start the actual Docker application
+        run: docker compose up --build -d
+      - name: Verify static app and wait for local inference models
+        id: models
+        run: |
+          for n in $(seq 1 60); do curl -fsS http://localhost:3000/healthz && break; sleep 2; done
+          curl -fsS http://localhost:3000/healthz
+          for n in $(seq 1 180); do
+            status=$(curl -fsS http://localhost:3000/api/semantic/status || true)
+            if echo "$status" | jq -e '.mode=="local" and .ready and .speech=="local" and .speechReady' >/dev/null 2>&1; then echo "Local models ready"; exit 0; fi
+            if [ $((n % 6)) -eq 0 ]; then
+              echo "Model status: $status"
+              docker compose ps -a
+              docker compose logs --tail=10 model-init speech
+            fi
+            init=$(docker compose ps -a --format json model-init | jq -r '.ExitCode // 0' 2>/dev/null || echo 0)
+            if [ "$init" != 0 ]; then echo "Model pull failed"; docker compose logs model-init; exit 1; fi
+            if docker compose logs speech | grep -q 'Speech model initialization failed'; then docker compose logs speech; exit 1; fi
+            sleep 5
+          done
+          docker compose ps -a
+          exit 1
+      - name: Check both local speech voices
+        run: |
+          for lang in en-IN hi-IN; do
+            curl -fsS -H 'Content-Type: application/json' -d "{\"text\":\"Hello नमस्ते\",\"language\":\"$lang\"}" http://localhost:3000/api/speech/speak -o /tmp/voice-$lang.wav
+            file /tmp/voice-$lang.wav | grep -E 'RIFF|WAVE'
+          done
+      - name: Generate fictional synthetic speech and install browser test runner
+        id: browser_tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y espeak-ng
+          espeak-ng -v en-in -s 135 -w /tmp/vachan-conversation.wav "My name is Ram. I am lending Krishna two thousand rupees. Krishna will return two thousand two hundred rupees in six months. Krishna has received all the money."
+          npm ci
+          npm install --no-save --package-lock=false playwright@1.51.1
+          npx playwright install --with-deps chromium
+      - name: Speech model and real Chrome recording
+        if: always() && steps.models.outcome == 'success' && steps.browser_tools.outcome == 'success'
+        run: node tests/runtime/browser-smoke.mjs
+      - name: Actual local semantic model on independent multilingual cases
+        if: always() && steps.models.outcome == 'success' && steps.browser_tools.outcome == 'success'
+        run: |
+          ./node_modules/.bin/esbuild src/engines/conversation/semantic.ts --bundle --platform=node --format=esm --define:import.meta.env.DEV=false --outfile=/tmp/vachan-semantic-bundle.mjs
+          node tests/runtime/semantic-smoke.mjs
+      - name: Runtime diagnostics
+        if: failure()
+        run: docker compose logs --tail=80
+      - name: Shut down
+        if: always()
+        run: docker compose down -v
