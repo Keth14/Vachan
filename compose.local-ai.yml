@@ -43,6 +43,8 @@ services:
   speaches:
     image: ghcr.io/speaches-ai/speaches:latest-cpu
     environment:
+      LOG_LEVEL: warning
+      ENABLE_UI: "false"
       WHISPER__MODEL: Systran/faster-whisper-small
       WHISPER__COMPUTE_TYPE: int8
       WHISPER__TTL: "-1"

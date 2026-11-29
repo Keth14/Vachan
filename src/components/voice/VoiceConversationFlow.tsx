@@ -158,6 +158,8 @@ export const VoiceConversationFlow: React.FC<Props> = ({
         continuous,
         onEndedUnexpectedly: () => {
           if (stageRef.current === 'LISTEN' && !isPausedRef.current) {
+            isPausedRef.current = true;
+            setIsPaused(true);
             setSpokenNotice(
               isHiRef.current
                 ? 'माइक्रोफ़ोन रुक गया है। फिर सुनने के लिए बीच का बटन दबाएँ।'
@@ -174,7 +176,8 @@ export const VoiceConversationFlow: React.FC<Props> = ({
       callbacks: {
         onStateChange: (next, err) => {
           setOrbState(next);
-          if (err) setErrorMsg(err);
+          if (err) setErrorMsg(isHiRef.current ? 'आवाज़ साफ़ नहीं आई। माइक्रोफ़ोन दबाकर फिर कोशिश करें।' : 'I could not hear clearly. Tap the microphone to try again.');
+          else if (next === 'listening') setErrorMsg(null);
         },
         onInterimTranscript: (t) => setInterimText(t),
         onFinalTranscript: (text, ctx) => {
