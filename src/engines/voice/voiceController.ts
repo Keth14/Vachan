@@ -32,6 +32,7 @@ export interface VoiceControllerCallbacks {
   onFinalTranscript: (text: string, context: VoiceContextBinding) => void;
   onFallbackToTyped: (reason: VoiceUnavailableReason) => void;
   onMissingVoiceOnce: (lang: 'hi-IN' | 'en-IN') => void;
+  onDiagnostic?: (event: string, detail?: string) => void;
 }
 
 export interface VoiceControllerOptions {
@@ -56,6 +57,7 @@ export class VoiceController {
   private synthesisTimeoutMs: number;
   private missingVoiceNotified = new Set<string>();
   private disposed = false;
+  private muted = false;
 
   constructor(options: VoiceControllerOptions) {
     this.win = options.win ?? (typeof window !== 'undefined' ? window : undefined);
@@ -75,6 +77,32 @@ export class VoiceController {
 
   getState(): VoiceOrbState {
     return this.state;
+  }
+
+  isMuted(): boolean {
+    return this.muted;
+  }
+
+  setMuted(muted: boolean): void {
+    this.muted = muted;
+    this.emitDiag('mute_changed', String(muted));
+    if (muted && this.state === 'speaking') {
+      this.stopSpeaking();
+    }
+  }
+
+  stopSpeaking(): void {
+    if (this.disposed) return;
+    this.generationToken++;
+    this.cancelSynthesisOnly();
+    this.emitDiag('stop_speaking');
+    if (this.state === 'speaking') {
+      this.setState(this.capabilities.canUseRecognition ? 'idle' : 'unavailable');
+    }
+  }
+
+  private emitDiag(event: string, detail?: string): void {
+    this.callbacks.onDiagnostic?.(event, detail);
   }
 
   private setState(next: VoiceOrbState, errorMsg?: string): void {
@@ -232,6 +260,7 @@ export class VoiceController {
       rec.maxAlternatives = 1;
 
       let receivedFinal = false;
+      let lastProcessedIndex = -1;
 
       const isStale = () => {
         if (this.disposed || myToken !== this.generationToken || !this.activeContext) return true;
@@ -245,6 +274,12 @@ export class VoiceController {
         );
       };
 
+      rec.onstart = () => {
+        if (isStale()) return;
+        this.emitDiag('onstart', context.language);
+        this.setState('listening');
+      };
+
       rec.onresult = (event: any) => {
         if (isStale()) return;
 
@@ -252,12 +287,14 @@ export class VoiceController {
         let finalText = '';
 
         const results = event?.results;
+        const startIdx = Math.max(event.resultIndex ?? 0, lastProcessedIndex + 1);
         if (results) {
-          for (let i = event.resultIndex ?? 0; i < results.length; i++) {
+          for (let i = startIdx; i < results.length; i++) {
             const r = results[i];
             const transcript = r?.[0]?.transcript ?? '';
             if (r?.isFinal) {
-              finalText += transcript;
+              finalText += (finalText ? ' ' : '') + transcript;
+              lastProcessedIndex = i;
             } else {
               interim += transcript;
             }
@@ -270,8 +307,8 @@ export class VoiceController {
 
         if (finalText.trim()) {
           receivedFinal = true;
+          this.emitDiag('onresult_final', finalText.trim());
           if (isContinuous) {
-            // Keep continuous listening active across utterances
             this.callbacks.onInterimTranscript('');
             this.callbacks.onFinalTranscript(finalText.trim(), { ...context });
           } else {
@@ -343,13 +380,13 @@ export class VoiceController {
       };
 
       this.activeRecognition = rec;
-      this.setState('listening');
 
       // Bounded recognition timeout (longer for continuous sessions, still bounded)
       const timeoutMs = isContinuous ? Math.max(this.recognitionTimeoutMs, 60000) : this.recognitionTimeoutMs;
       if (this.recognitionTimer) clearTimeout(this.recognitionTimer);
       this.recognitionTimer = setTimeout(() => {
         if (isStale()) return;
+        this.emitDiag('recognition_timeout');
         this.abortRecognitionOnly();
         this.setState('idle');
         if (isContinuous) {
@@ -359,7 +396,11 @@ export class VoiceController {
 
       try {
         rec.start();
+        if (!isStale()) {
+          this.setState('listening');
+        }
       } catch {
+        this.emitDiag('start_error');
         this.abortRecognitionOnly();
         this.setState('error', 'Could not start microphone recognition');
       }
@@ -396,6 +437,13 @@ export class VoiceController {
     const myToken = this.generationToken;
     this.abortRecognitionOnly();
     this.cancelSynthesisOnly();
+
+    if (this.muted) {
+      this.emitDiag('speak_muted', text);
+      if (this.state !== 'unavailable') this.setState('idle');
+      onAfterSpeak?.();
+      return;
+    }
 
     const synth = this.win?.speechSynthesis;
     const UtteranceCtor = this.win?.SpeechSynthesisUtterance;

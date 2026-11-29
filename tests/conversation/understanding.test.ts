@@ -134,4 +134,37 @@ describe('Conversation Understanding Layer (Multi-utterance & Spoken Q&A)', () =
     const uDays = processConversationSegment(createEmptyUnderstanding(), '30 days');
     expect(uDays.lastError).toContain('whole months');
   });
+
+  it('handles Ram and Krishna role disambiguation without guessing from two names alone', () => {
+    // 1. "Ram and Krishna." -> must NOT guess roles
+    let u = processConversationSegment(createEmptyUnderstanding(), 'Ram and Krishna.');
+    expect(u.parties.pendingNames).toEqual(['Ram', 'Krishna']);
+    expect(u.parties.lenderName).toBeUndefined();
+    expect(u.parties.borrowerName).toBeUndefined();
+    const q1 = getNextClarificationQuestion(u, 'en');
+    expect(q1?.target).toBe('parties_lender');
+    expect(q1?.text).toContain('Ram or Krishna');
+
+    // 2. "Ram is lending the money." -> assigns Ram as lender and Krishna as borrower
+    u = processConversationSegment(u, 'Ram is lending the money.', q1?.target);
+    expect(u.parties.lenderName).toBe('Ram');
+    expect(u.parties.borrowerName).toBe('Krishna');
+
+    // 3. Separate single-role utterances without prior pendingNames
+    let u2 = processConversationSegment(createEmptyUnderstanding(), 'Ram is lending the money.');
+    expect(u2.parties.lenderName).toBe('Ram');
+    expect(u2.parties.borrowerName).toBeUndefined();
+    expect(getNextClarificationQuestion(u2, 'en')?.target).toBe('parties_borrower');
+
+    u2 = processConversationSegment(u2, 'Krishna is borrowing the money.', 'parties_borrower');
+    expect(u2.parties.borrowerName).toBe('Krishna');
+
+    // 4. Combined utterance: "Ram is lending the money and Krishna is borrowing the money."
+    const u3 = processConversationSegment(
+      createEmptyUnderstanding(),
+      'Ram is lending the money and Krishna is borrowing the money.'
+    );
+    expect(u3.parties.lenderName).toBe('Ram');
+    expect(u3.parties.borrowerName).toBe('Krishna');
+  });
 });

@@ -10,6 +10,8 @@ import type {
 export type UnderstandingTarget =
   | 'conflict'
   | 'parties'
+  | 'parties_lender'
+  | 'parties_borrower'
   | ClarifyField
   | 'disbursement';
 
@@ -24,6 +26,7 @@ export interface ConversationUnderstanding {
   parties: {
     lenderName?: string;
     borrowerName?: string;
+    pendingNames?: string[];
     roleConflict?: boolean;
   };
   terms: DraftTerms;
@@ -46,7 +49,8 @@ const STOP_NAMES = new Set([
   'inr', 'yes', 'no', 'ok', 'okay', 'fine', 'sure', 'haan', 'nahi', 'na',
   'the', 'a', 'an', 'some', 'much', 'many', 'twenty', 'ten', 'hundred',
   'thousand', 'lakh', 'crore', 'interest', 'months', 'month', 'years', 'year',
-  'lend', 'lending', 'borrow', 'borrowing', 'give', 'giving', 'return',
+  'lend', 'lending', 'lends', 'borrow', 'borrowing', 'borrows', 'give', 'giving', 'return',
+  'and', 'or', 'is', 'am', 'are', 'was', 'were', 'will', 'who', 'name',
 ]);
 
 function cleanCandidateName(raw: string): string | undefined {
@@ -63,12 +67,17 @@ function cleanCandidateName(raw: string): string | undefined {
  * Extracts self-declared or addressed participant names & roles from natural conversation segments.
  * Never invents names or roles when ambiguous.
  */
-export function extractPartiesFromUtterance(text: string): {
+export function extractPartiesFromUtterance(
+  text: string,
+  expectedTarget?: UnderstandingTarget
+): {
   lenderName?: string;
   borrowerName?: string;
+  pendingNames?: string[];
 } {
   let lenderName: string | undefined;
   let borrowerName: string | undefined;
+  let pendingNames: string[] | undefined;
 
   const s = text.trim();
 
@@ -88,7 +97,7 @@ export function extractPartiesFromUtterance(text: string): {
     borrowerName = cleanCandidateName(selfBorrow[1]);
   }
 
-  // 3. "... lending (to) <Borrower>" / "give (it to) <Borrower>"
+  // 3. "... lending (to) <Borrower>" (only when followed by a name, not "the money")
   const lendTo = s.match(
     /(?:lending|lend|giving)\s+(?:to\s+)?([\p{L}\p{M}]{2,25})(?=\s+(?:\d|ten|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|one|two|three|four|five|six|seven|eight|nine|hundred|thousand|lakh|crore|rs|rupees|₹|$)|[.,!?]|$)/iu
   );
@@ -96,16 +105,33 @@ export function extractPartiesFromUtterance(text: string): {
     borrowerName = cleanCandidateName(lendTo[1]);
   }
 
-  // 4. "<Lender> is lending (to) <Borrower>"
-  const namedLend = s.match(
-    /\b([\p{L}\p{M}]{2,25})\s+(?:is\s+)?lending\s+(?:to\s+)?([\p{L}\p{M}]{2,25})\b/iu
+  // 4. "<Lender> is lending (the money) (to <Borrower>)" / "<Lender> lends"
+  const subjectLend = s.match(
+    /\b([\p{L}\p{M}]{2,25})\s+(?:is\s+)?(?:lending|lends|giving|gives)(?:\s+to\s+([\p{L}\p{M}]{2,25}))?\b/iu
   );
-  if (namedLend) {
-    lenderName = lenderName ?? cleanCandidateName(namedLend[1]);
-    borrowerName = borrowerName ?? cleanCandidateName(namedLend[2]);
+  if (subjectLend) {
+    const cLender = cleanCandidateName(subjectLend[1]);
+    if (cLender) lenderName = lenderName ?? cLender;
+    if (subjectLend[2]) {
+      const cBor = cleanCandidateName(subjectLend[2]);
+      if (cBor) borrowerName = borrowerName ?? cBor;
+    }
   }
 
-  // 5. "<Lender>, can you lend me ..." (borrower addressing lender)
+  // 5. "<Borrower> is borrowing (the money) (from <Lender>)" / "<Borrower> borrows"
+  const subjectBorrow = s.match(
+    /\b([\p{L}\p{M}]{2,25})\s+(?:is\s+)?(?:borrowing|borrows|taking)(?:\s+from\s+([\p{L}\p{M}]{2,25}))?\b/iu
+  );
+  if (subjectBorrow) {
+    const cBor = cleanCandidateName(subjectBorrow[1]);
+    if (cBor) borrowerName = borrowerName ?? cBor;
+    if (subjectBorrow[2]) {
+      const cLen = cleanCandidateName(subjectBorrow[2]);
+      if (cLen) lenderName = lenderName ?? cLen;
+    }
+  }
+
+  // 6. "<Lender>, can you lend me ..." (borrower addressing lender)
   const askLender = s.match(
     /^([\p{L}\p{M}]{2,25})\s*,\s*(?:can|could|will|would)\s+you\s+(?:please\s+)?lend\s+me\b/iu
   );
@@ -113,7 +139,7 @@ export function extractPartiesFromUtterance(text: string): {
     lenderName = cleanCandidateName(askLender[1]);
   }
 
-  // 6. "Yes, <Borrower>. I'll give it to you" / "Sure, <Borrower>, I'll lend..."
+  // 7. "Yes, <Borrower>. I'll give it to you" / "Sure, <Borrower>, I'll lend..."
   const replyBorrower = s.match(
     /^(?:yes|yeah|ok|okay|sure|fine|haan|ji)\s*,?\s*([\p{L}\p{M}]{2,25})\s*[.,!]\s*(?:i'll|i\s+will|i\s+can)\s+(?:give|lend)\b/iu
   );
@@ -121,13 +147,13 @@ export function extractPartiesFromUtterance(text: string): {
     borrowerName = cleanCandidateName(replyBorrower[1]);
   }
 
-  // 7. "borrowing from <Lender>" / "taking from <Lender>"
+  // 8. "borrowing from <Lender>" / "taking from <Lender>"
   const borrowFrom = s.match(/(?:borrowing|borrow|taking)\s+from\s+([\p{L}\p{M}]{2,25})\b/iu);
   if (borrowFrom && !lenderName) {
     lenderName = cleanCandidateName(borrowFrom[1]);
   }
 
-  // 8. Hindi: "मेरा नाम रमेश है ... सुरेश को दे"
+  // 9. Hindi: "मेरा नाम रमेश है ... सुरेश को दे" / "राम पैसे दे रहा है" / "कृष्ण उधार ले रहा है"
   const hiSelfLend = s.match(/मेरा\s+नाम\s+([\p{L}\p{M}]{2,25})\s+है/u);
   if (hiSelfLend && !lenderName && /(?:दे\s+रहा|दे\s+रही|उधार\s+दे)/u.test(s)) {
     lenderName = cleanCandidateName(hiSelfLend[1]);
@@ -136,8 +162,45 @@ export function extractPartiesFromUtterance(text: string): {
   if (hiToBorrower && !borrowerName) {
     borrowerName = cleanCandidateName(hiToBorrower[1]);
   }
+  const hiLending = s.match(/([\p{L}\p{M}]{2,25})\s+(?:पैसे\s+|रुपये\s+)?दे\s+रहा/u);
+  if (hiLending && !lenderName) {
+    lenderName = cleanCandidateName(hiLending[1]);
+  }
+  const hiBorrowing = s.match(/([\p{L}\p{M}]{2,25})\s+(?:उधार\s+|पैसे\s+)?ले\s+रहा/u);
+  if (hiBorrowing && !borrowerName) {
+    borrowerName = cleanCandidateName(hiBorrowing[1]);
+  }
 
-  return { lenderName, borrowerName };
+  // 10. Two names without roles: "Ram and Krishna" / "राम और कृष्ण" -> store pendingNames, DO NOT guess roles!
+  if (!lenderName && !borrowerName) {
+    const twoNames = s.match(
+      /^(?:names?\s+are\s+)?([\p{L}\p{M}]{2,25})\s+(?:and|&|और)\s+([\p{L}\p{M}]{2,25})[.!?।]*$/iu
+    );
+    if (twoNames) {
+      const n1 = cleanCandidateName(twoNames[1]);
+      const n2 = cleanCandidateName(twoNames[2]);
+      if (n1 && n2 && n1.toLowerCase() !== n2.toLowerCase()) {
+        pendingNames = [n1, n2];
+      }
+    }
+  }
+
+  // 11. Single bare name in direct answer to who is lending / who is borrowing
+  if (!lenderName && !borrowerName && !pendingNames) {
+    const bare = s.replace(/[.!?।]+$/g, '').trim();
+    if (/^[\p{L}\p{M}]{2,25}(?:\s+[\p{L}\p{M}]{2,25})?$/u.test(bare)) {
+      const candidate = cleanCandidateName(bare);
+      if (candidate) {
+        if (expectedTarget === 'parties_lender') {
+          lenderName = candidate;
+        } else if (expectedTarget === 'parties_borrower') {
+          borrowerName = candidate;
+        }
+      }
+    }
+  }
+
+  return { lenderName, borrowerName, pendingNames };
 }
 
 export function extractDisbursementFromUtterance(
@@ -214,7 +277,14 @@ export function processConversationSegment(
   }
 
   // 1. Extract participant names & roles
-  const partiesFound = extractPartiesFromUtterance(text);
+  const partiesFound = extractPartiesFromUtterance(text, expectedTarget);
+  let extractedAnything = false;
+
+  if (partiesFound.pendingNames) {
+    next.parties.pendingNames = partiesFound.pendingNames;
+    next.parties.roleConflict = false;
+    extractedAnything = true;
+  }
   if (partiesFound.lenderName) {
     if (
       next.parties.lenderName &&
@@ -223,7 +293,9 @@ export function processConversationSegment(
       next.parties.roleConflict = true;
     } else {
       next.parties.lenderName = partiesFound.lenderName;
+      next.parties.roleConflict = false;
     }
+    extractedAnything = true;
   }
   if (partiesFound.borrowerName) {
     if (
@@ -233,6 +305,22 @@ export function processConversationSegment(
       next.parties.roleConflict = true;
     } else {
       next.parties.borrowerName = partiesFound.borrowerName;
+      next.parties.roleConflict = false;
+    }
+    extractedAnything = true;
+  }
+
+  // If 2 pendingNames were given and ONE role was just explicitly clarified, assign the other to the remaining role
+  if (next.parties.pendingNames && next.parties.pendingNames.length === 2) {
+    const [n1, n2] = next.parties.pendingNames;
+    if (next.parties.lenderName && !next.parties.borrowerName) {
+      const other = n1.toLowerCase() === next.parties.lenderName.toLowerCase() ? n2 : n1;
+      next.parties.borrowerName = other;
+      next.parties.pendingNames = undefined;
+    } else if (next.parties.borrowerName && !next.parties.lenderName) {
+      const other = n1.toLowerCase() === next.parties.borrowerName.toLowerCase() ? n2 : n1;
+      next.parties.lenderName = other;
+      next.parties.pendingNames = undefined;
     }
   }
 
@@ -244,6 +332,7 @@ export function processConversationSegment(
   }
   if (disbFound.status) {
     next.disbursementStatus = disbFound.status;
+    extractedAnything = true;
   }
 
   // 3. Extract financial terms via frozen language engine
@@ -251,6 +340,8 @@ export function processConversationSegment(
     expectedTarget &&
     expectedTarget !== 'conflict' &&
     expectedTarget !== 'parties' &&
+    expectedTarget !== 'parties_lender' &&
+    expectedTarget !== 'parties_borrower' &&
     expectedTarget !== 'disbursement'
       ? expectedTarget
       : undefined;
@@ -296,21 +387,31 @@ export function processConversationSegment(
 
   if (extracted.principalPaise !== undefined) {
     next.terms.principalPaise = extracted.principalPaise;
+    extractedAnything = true;
   }
   if (extracted.rateBps !== undefined) {
     next.terms.rateBps = extracted.rateBps;
+    extractedAnything = true;
   }
   if (extracted.ratePeriod !== undefined && extracted.ratePeriod !== 'missing') {
     next.terms.ratePeriod = extracted.ratePeriod;
+    extractedAnything = true;
   }
   if (extracted.method !== undefined) {
     next.terms.method = extracted.method;
+    extractedAnything = true;
   }
   if (extracted.durationMonths !== undefined) {
     next.terms.durationMonths = extracted.durationMonths;
+    extractedAnything = true;
   }
 
   next.terms = normalizeInvariants(next.terms);
+
+  if (expectedTarget && !extractedAnything) {
+    next.lastError =
+      'I could not understand that answer. Please try again clearly.';
+  }
   return next;
 }
 
@@ -366,12 +467,36 @@ export function getNextClarificationQuestion(
     };
   }
 
-  if (u.parties.roleConflict || !u.parties.lenderName || !u.parties.borrowerName) {
+  if (u.parties.pendingNames && u.parties.pendingNames.length === 2 && !u.parties.lenderName) {
+    const [n1, n2] = u.parties.pendingNames;
+    return {
+      target: 'parties_lender',
+      text: isHi
+        ? `पैसा कौन दे रहा है — ${n1} या ${n2}?`
+        : `Who is lending the money — ${n1} or ${n2}?`,
+    };
+  }
+
+  if (u.parties.roleConflict || (!u.parties.lenderName && !u.parties.borrowerName)) {
     return {
       target: 'parties',
       text: isHi
         ? 'कृपया साफ बताइए: पैसा कौन दे रहा है और कौन उधार ले रहा है?'
         : 'Who is lending the money, and who is borrowing it?',
+    };
+  }
+
+  if (!u.parties.lenderName) {
+    return {
+      target: 'parties_lender',
+      text: isHi ? 'पैसा कौन दे रहा है?' : 'Who is lending the money?',
+    };
+  }
+
+  if (!u.parties.borrowerName) {
+    return {
+      target: 'parties_borrower',
+      text: isHi ? 'पैसा कौन उधार ले रहा है?' : 'Who is borrowing the money?',
     };
   }
 

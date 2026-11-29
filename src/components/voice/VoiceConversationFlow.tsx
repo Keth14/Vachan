@@ -62,8 +62,10 @@ export const VoiceConversationFlow: React.FC<Props> = ({
     createEmptyUnderstanding()
   );
   const [isPaused, setIsPaused] = useState(false);
+  const [isMuted, setIsMuted] = useState(false);
   const [orbState, setOrbState] = useState<VoiceOrbState>('idle');
   const [interimText, setInterimText] = useState('');
+  const [lastHeardText, setLastHeardText] = useState('');
   const [spokenNotice, setSpokenNotice] = useState('');
   const [unavailableReason, setUnavailableReason] = useState<VoiceUnavailableReason | null>(null);
   const [isFirefoxBrowser, setIsFirefoxBrowser] = useState(false);
@@ -83,7 +85,6 @@ export const VoiceConversationFlow: React.FC<Props> = ({
   const sessionIdRef = useRef(`voice-${Date.now()}`);
   const agreementIdRef = useRef<string | null>(null);
   const voiceCtrlRef = useRef<VoiceController | null>(null);
-  const silenceAdvanceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const stageRef = useRef(stage);
   stageRef.current = stage;
@@ -106,13 +107,6 @@ export const VoiceConversationFlow: React.FC<Props> = ({
   const borrowerConfViaRef = useRef(borrowerConfVia);
   borrowerConfViaRef.current = borrowerConfVia;
 
-  const clearSilenceTimer = () => {
-    if (silenceAdvanceTimerRef.current) {
-      clearTimeout(silenceAdvanceTimerRef.current);
-      silenceAdvanceTimerRef.current = null;
-    }
-  };
-
   const makeContext = (s: VoiceStage): VoiceContextBinding => ({
     sessionId: sessionIdRef.current,
     step: s === 'START' ? 'CONSENT' : s === 'LISTEN' ? 'COLLECT' : (s as any),
@@ -132,7 +126,6 @@ export const VoiceConversationFlow: React.FC<Props> = ({
     listenAfter: boolean,
     continuous = false
   ) => {
-    clearSilenceTimer();
     stageRef.current = targetStage;
     setSpokenNotice(promptText);
     const ctrl = voiceCtrlRef.current;
@@ -201,7 +194,6 @@ export const VoiceConversationFlow: React.FC<Props> = ({
     }
 
     return () => {
-      clearSilenceTimer();
       ctrl.dispose();
       voiceCtrlRef.current = null;
     };
@@ -244,11 +236,13 @@ export const VoiceConversationFlow: React.FC<Props> = ({
   })();
 
   const advanceAfterUnderstanding = (nextU: ConversationUnderstanding) => {
-    clearSilenceTimer();
     const q = getNextClarificationQuestion(nextU, isHiRef.current ? 'hi' : 'en');
     if (q) {
       setStage('CLARIFY');
       const spoken = nextU.lastError ? `${nextU.lastError} ${q.text}` : q.text;
+      if (nextU.lastError) {
+        setErrorMsg(nextU.lastError);
+      }
       speakPromptAndListen(spoken, 'CLARIFY', true, false);
     } else {
       setStage('REVIEW');
@@ -356,7 +350,6 @@ export const VoiceConversationFlow: React.FC<Props> = ({
     });
     const sealed = sealReviewedAgreement(st, agreementIdRef.current, lenAt);
     if (sealed.ok) {
-      clearSilenceTimer();
       voiceCtrlRef.current?.invalidateContext();
       setSealedPkg(sealed.pkg);
       setStage('SEALED');
@@ -372,6 +365,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
 
   const handleSpokenSegment = (text: string) => {
     setErrorMsg(null);
+    setLastHeardText(text);
     const curStage = stageRef.current;
 
     if (curStage === 'LISTEN') {
@@ -380,14 +374,6 @@ export const VoiceConversationFlow: React.FC<Props> = ({
       if (nextU.lastError) {
         setErrorMsg(nextU.lastError);
       }
-      // Auto-advance after 2.6s of natural pause once discussion has content
-      clearSilenceTimer();
-      silenceAdvanceTimerRef.current = setTimeout(() => {
-        if (stageRef.current === 'LISTEN' && !isPausedRef.current) {
-          voiceCtrlRef.current?.invalidateContext();
-          advanceAfterUnderstanding(understandingRef.current);
-        }
-      }, 2600);
       return;
     }
 
@@ -565,7 +551,6 @@ export const VoiceConversationFlow: React.FC<Props> = ({
         setIsPaused(false);
         voiceCtrlRef.current?.startListening(makeContext('LISTEN'), { continuous: true });
       } else {
-        clearSilenceTimer();
         setIsPaused(true);
         voiceCtrlRef.current?.invalidateContext();
       }
@@ -643,6 +628,12 @@ export const VoiceConversationFlow: React.FC<Props> = ({
   const understoodChips: string[] = [];
   if (understanding.parties.lenderName && understanding.parties.borrowerName) {
     understoodChips.push(`${understanding.parties.lenderName} → ${understanding.parties.borrowerName}`);
+  } else if (understanding.parties.lenderName) {
+    understoodChips.push(`${isHi ? 'देने वाला' : 'Lender'}: ${understanding.parties.lenderName}`);
+  } else if (understanding.parties.borrowerName) {
+    understoodChips.push(`${isHi ? 'लेने वाला' : 'Borrower'}: ${understanding.parties.borrowerName}`);
+  } else if (understanding.parties.pendingNames?.length) {
+    understoodChips.push(understanding.parties.pendingNames.join(' & '));
   }
   if (understanding.terms.principalPaise !== undefined) {
     understoodChips.push(formatINR(understanding.terms.principalPaise));
@@ -683,6 +674,12 @@ export const VoiceConversationFlow: React.FC<Props> = ({
         </div>
 
         <h2 className="vachan-central-prompt">{spokenNotice}</h2>
+
+        {lastHeardText && stage !== 'START' && (
+          <p className="vachan-subtext" aria-live="polite">
+            {isHi ? 'सुना/दर्ज किया:' : 'Heard:'} “{lastHeardText}”
+          </p>
+        )}
 
         {interimText && (
           <p className="vachan-transcript-interim" aria-live="polite">
@@ -761,7 +758,6 @@ export const VoiceConversationFlow: React.FC<Props> = ({
               type="button"
               className="vachan-primary-btn"
               onClick={() => {
-                clearSilenceTimer();
                 voiceCtrlRef.current?.invalidateContext();
                 advanceAfterUnderstanding(understanding);
               }}
@@ -918,14 +914,37 @@ export const VoiceConversationFlow: React.FC<Props> = ({
         )}
       </section>
 
-      {/* Quiet secondary tools & optional hidden fallback */}
+      {/* Persistent speech controls & optional fallback */}
       <div className="vachan-quiet-tools">
+        {orbState === 'speaking' && (
+          <button
+            type="button"
+            className="vachan-secondary-btn"
+            onClick={() => voiceCtrlRef.current?.stopSpeaking()}
+          >
+            ⏹ {isHi ? 'बोलना रोकें' : 'Stop speaking'}
+          </button>
+        )}
+        <button
+          type="button"
+          className="vachan-link-btn"
+          aria-pressed={isMuted}
+          onClick={() => {
+            const next = !isMuted;
+            setIsMuted(next);
+            voiceCtrlRef.current?.setMuted(next);
+          }}
+        >
+          {isMuted
+            ? isHi ? '🔇 आवाज़ बंद (चालू करें)' : '🔇 Unmute voice'
+            : isHi ? '🔊 आवाज़ बंद करें' : '🔊 Mute voice'}
+        </button>
         <button
           type="button"
           className="vachan-link-btn"
           onClick={() => voiceCtrlRef.current?.speak(spokenNotice, langTag, readingSpeed)}
         >
-          🔊 {isHi ? 'फिर सुनें' : 'Repeat'}
+          {isHi ? 'फिर सुनें' : 'Repeat'}
         </button>
         <button
           type="button"
@@ -947,7 +966,6 @@ export const VoiceConversationFlow: React.FC<Props> = ({
           type="button"
           className="vachan-link-btn danger"
           onClick={() => {
-            clearSilenceTimer();
             voiceCtrlRef.current?.invalidateContext();
             onExitToHome();
           }}

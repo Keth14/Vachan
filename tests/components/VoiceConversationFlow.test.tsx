@@ -76,23 +76,26 @@ describe('Voice-First Conversation Flow (Single-Screen Auto-Advancing Experience
 
       const emitSpeech = (text: string) => {
         const rec = recInstances.at(-1);
+        rec._results = rec._results || [];
+        rec._results.push({ isFinal: true, 0: { transcript: text } });
         act(() => {
           rec.onresult({
-            resultIndex: 0,
-            results: [{ isFinal: true, 0: { transcript: text } }],
+            resultIndex: rec._results.length - 1,
+            results: rec._results,
           });
           vi.advanceTimersByTime(10);
         });
       };
 
-      // Participant A & B natural discussion
+      // Participant A & B natural discussion (no premature 2.6s cutoff!)
       emitSpeech("My name is Ramesh. I'm lending Suresh twenty thousand rupees.");
       emitSpeech("I'll return the money in six months.");
       emitSpeech("That's fine.");
 
-      // Natural pause (2.6s) auto-advances without tapping any button -> Vachan asks about interest!
+      // Explicit Done talking -> Vachan asks about interest!
+      fireEvent.click(screen.getByText('Done talking →'));
       act(() => {
-        vi.advanceTimersByTime(2650);
+        vi.advanceTimersByTime(10);
       });
       expect(spokenPrompts.at(-1)).toContain('extra interest');
 
@@ -167,6 +170,82 @@ describe('Voice-First Conversation Flow (Single-Screen Auto-Advancing Experience
       (window as any).SpeechRecognition = origRec;
       (window as any).webkitSpeechRecognition = origWebkit;
       Object.defineProperty(navigator, 'userAgent', { value: origUA, configurable: true });
+    }
+  });
+
+  it('progresses through Ram & Krishna typed fallback and supports Mute/Stop speaking controls', () => {
+    const origRec = (window as any).SpeechRecognition;
+    const origSynth = window.speechSynthesis;
+    const origUtter = (window as any).SpeechSynthesisUtterance;
+    const cancelSpy = vi.fn();
+
+    class MockRec {
+      lang = '';
+      continuous = false;
+      interimResults = false;
+      maxAlternatives = 1;
+      onstart: any = null;
+      onresult: any = null;
+      onerror: any = null;
+      onend: any = null;
+      start() {}
+      stop() {}
+      abort() {}
+    }
+
+    (window as any).SpeechRecognition = MockRec;
+    Object.defineProperty(window, 'isSecureContext', { value: true, configurable: true });
+    Object.defineProperty(window, 'speechSynthesis', {
+      value: {
+        getVoices: () => [{ lang: 'en-IN', name: 'Indian English' }],
+        speak: () => {}, // intentionally stays speaking so Stop speaking button is visible
+        cancel: cancelSpy,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      },
+      configurable: true,
+    });
+    (window as any).SpeechSynthesisUtterance = class {
+      lang = '';
+      voice: any = null;
+      rate = 1;
+      onend: any = null;
+      onerror: any = null;
+      constructor(public text: string) {}
+    };
+
+    try {
+      render(<App />);
+      fireEvent.click(screen.getByRole('button', { name: 'Start a conversation' }));
+
+      // Stop speaking cancels active synthesis
+      expect(screen.getByText(/Stop speaking/i)).toBeDefined();
+      fireEvent.click(screen.getByText(/Stop speaking/i));
+      expect(cancelSpy).toHaveBeenCalled();
+
+      // Mute voice works without disabling microphone
+      fireEvent.click(screen.getByText(/Mute voice/i));
+      expect(screen.getByText(/Unmute voice/i)).toBeDefined();
+
+      fireEvent.click(screen.getByText('Borrower agrees'));
+      fireEvent.click(screen.getByText('Lender agrees'));
+      fireEvent.click(screen.getByText('Done talking →'));
+
+      // Open Type instead fallback and enter "Ram and Krishna" -> asks who is lending
+      fireEvent.click(screen.getByText('Type instead'));
+      const input = screen.getByLabelText('Type response');
+      fireEvent.change(input, { target: { value: 'Ram and Krishna' } });
+      fireEvent.click(screen.getByText('Send'));
+      expect(screen.getByText(/Who is lending the money — Ram or Krishna/i)).toBeDefined();
+
+      // Answer "Ram is lending the money" -> advances to principal question!
+      fireEvent.change(input, { target: { value: 'Ram is lending the money' } });
+      fireEvent.click(screen.getByText('Send'));
+      expect(screen.getByText(/How much money is being lent/i)).toBeDefined();
+    } finally {
+      (window as any).SpeechRecognition = origRec;
+      Object.defineProperty(window, 'speechSynthesis', { value: origSynth, configurable: true });
+      (window as any).SpeechSynthesisUtterance = origUtter;
     }
   });
 });
