@@ -34,6 +34,13 @@ describe('Model interpretation boundary',()=>{
     const same=interpretSemanticResult({...empty(),lenderName:fact('Ram','Ram'),borrowerName:fact('Ram','Ram')},t);
     expect(same.parties.roleConflict).toBe(true);
   });
+  it('derives the exact Hindi amount from grounded numeric evidence rather than model arithmetic',()=>{
+    const t=[{text:'राम कृष्ण को दो हजार रुपये देता है। कृष्ण कुल ढाई हजार रुपये वापस देगा।'}];
+    const u=interpretSemanticResult({...empty(),principalRupees:fact('2000','दो हजार रुपये'),repaymentKind:fact('fixed_total','ढाई हजार रुपये वापस देगा'),repaymentRupees:fact('1500','कुल ढाई हजार रुपये')},t);
+    expect(u.terms.principalPaise).toBe(200000);expect(u.terms.fixedRepaymentPaise).toBe(250000);
+    const invalid=interpretSemanticResult({...empty(),principalRupees:fact('2000','राम कृष्ण')},t);
+    expect(invalid.terms.principalPaise).toBeUndefined();
+  });
   it('computes an explicit extra amount with integer paise',()=>{
     const t=[{text:'Two thousand rupees with extra 500.'}];
     const u=interpretSemanticResult({...empty(),principalRupees:fact('2000','Two thousand rupees'),repaymentKind:fact('extra_amount','extra 500'),repaymentRupees:fact('500','500')},t);

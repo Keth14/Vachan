@@ -38,15 +38,16 @@ export function interpretSemanticResult(raw:unknown,turns:SemanticTurn[]):Conver
     return checked.normalized;
   };
   const lenderName=name(parsed.lenderName),borrowerName=name(parsed.borrowerName);
-  // A model may normalize unfamiliar language, but a deterministically readable number
-  // must never contradict the model's proposal. An unparseable quote stays provisional.
+  // The model identifies which spoken phrase expresses each term; the exact
+  // multilingual number grammar, not the model's arithmetic, determines its value.
+  // Only narrowly defined surrounding units/labels may be removed. Ambiguous or
+  // unparseable evidence is not accepted, even when the model supplies a number.
   const numberFact=(f:typeof parsed.principalRupees)=>{
-    const value=grounded(f);
-    if(value===undefined)return undefined;
-    const check=parseNumber(f!.quote);
-    if(check.status==='valid'&&check.value!==Number(value))return undefined;
-    if(check.status==='ambiguous')return undefined;
-    return value;
+    if(grounded(f)===undefined)return undefined;
+    const phrase=f!.quote.trim().replace(/^(?:a total of|total(?: of)?|extra|additional|कुल|अतिरिक्त|kul|extra)\s+/iu,'')
+      .replace(/\s+(?:percent|per cent|प्रतिशत|फीसदी|feesadi|pratishat)\s*$/iu,'').replace(/\s*%\s*$/u,'');
+    const check=parseNumber(phrase);
+    return check.status==='valid'?String(check.value):undefined;
   };
   const principal=numberFact(parsed.principalRupees),repayment=numberFact(parsed.repaymentRupees),kind=grounded(parsed.repaymentKind);
   const rate=numberFact(parsed.ratePercent),period=grounded(parsed.ratePeriod),method=grounded(parsed.method);
