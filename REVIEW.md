@@ -475,4 +475,26 @@ Claude independently reproduced all 317 passing tests on commit `858c92de0c7e39d
 - **Production Build:** `vite build` succeeded (439ms).
 - **Statement Coverage:** **94.54%** overall (`finance`: 96.99%, `trust`: 93.66%, `language`: **94.71%**; 100% function coverage).
 
+---
+
+## 11. Final Pass 2 Patch (Post-`3300c4d`) & Pass 3 Progression Gate
+
+### A. Targeted Corrections Applied
+1. **Unicode Tokenization (`src/engines/language/terms.ts`):**
+   - Updated `findNegationTokenSpans` to use `/[\p{L}\p{M}\p{N}'’]+/gu` and included Devanagari danda (`।`) and double danda (`॥`) in phrase boundaries.
+   - Verified `नहीं। दस हज़ार रुपये`, `दस हज़ार रुपये नहीं।`, `nahi। 10000 rupees`, `10000 rupees nahi।`, and double-danda equivalents all trigger `NEGATED_VALUE` without accepting financial values.
+2. **Expanded Negation Markers & Curly Apostrophe Normalization (`src/engines/language/terms.ts`):**
+   - Added `nhi`, `nah`, `nope`, `nai`, `naahi`, `isn't`, `isnt`, `doesn't`, `doesnt`, `wasn't`, `wasnt`, `ghalat`, `incorrect`, `cancelled`, `canceled`, `forget`, `ignore`, `scrap`, `mistake`, `नहि`, `नहिं`.
+   - Normalized curly apostrophes (`’` -> `'`) consistently; preserved whole-token matching.
+3. **Conflicting Zero-Interest Methods (`src/engines/language/terms.ts`):**
+   - Cleared `rateBps` and `ratePeriod` when zero-interest conflicts with an explicit non-`none` method (`byaj nahi simple`, `byaj nahi compound`, `zero interest compound`), surfacing blocking `method` ambiguity with zero accepted financial terms.
+   - Preserved valid unqualified zero-interest expressions (`zero interest`, `byaj nahi`, `bina byaj`, `0%`, `0 percent`).
+
+### B. Final Pass 2 Acceptance Results
+- **Typecheck:** `tsc --noEmit` exited `0` (0 errors).
+- **Production Build:** `vite build` succeeded (415ms).
+- **Test Suite:** **327 / 327 passed** across 16 test files.
+- **Statement Coverage:** **94.61%** overall (`finance`: 96.99%, `trust`: 93.66%, `language`: **94.80%**; 100% function coverage).
+- **Progression Decision:** Authorized by coordinator to proceed to **Pass 3** upon completion of these checks.
+
 

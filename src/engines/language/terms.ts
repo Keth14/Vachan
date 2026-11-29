@@ -39,9 +39,9 @@ function isOverlapping(span: Span, consumed: Span[]): boolean {
   return consumed.some((c) => span.start < c.end && span.end > c.start);
 }
 
-// Unicode-aware boundaries (supports Devanagari, Latin, symbols; excludes '.' so '.5%' is not split!)
-const BOUNDARY_START = '(?:^|[\\s,!?;:()"\'‘’“”])';
-const BOUNDARY_END = '(?=[\\s,!?;:()"\'‘’“”]|$)';
+// Unicode-aware boundaries (supports Devanagari, Latin, danda/double danda, symbols; excludes '.' so '.5%' is not split!)
+const BOUNDARY_START = '(?:^|[\\s,!?;:()"\'‘’“”।॥])';
+const BOUNDARY_END = '(?=[\\s,!?;:()"\'‘’“”।॥]|$)';
 
 function findAllPhraseMatches(text: string, phrase: string): Span[] {
   const esc = phrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -61,18 +61,39 @@ const NEGATION_MARKERS = new Set<string>([
   'not',
   'nahi',
   'nahin',
+  'nhi',
+  'nah',
+  'nope',
+  'nai',
+  'naahi',
   'na',
   'mat',
   'galat',
+  'ghalat',
   'wrong',
+  'incorrect',
   'cancel',
+  'cancelled',
+  'canceled',
   'never',
   'dont',
   "don't",
+  'isnt',
+  "isn't",
+  'doesnt',
+  "doesn't",
+  'wasnt',
+  "wasn't",
   'without',
   'except',
+  'forget',
+  'ignore',
+  'scrap',
+  'mistake',
   'नहीं',
   'नही',
+  'नहि',
+  'नहिं',
   'ना',
   'न',
   'मत',
@@ -81,11 +102,14 @@ const NEGATION_MARKERS = new Set<string>([
 
 function findNegationTokenSpans(text: string): Span[] {
   const spans: Span[] = [];
-  const tokenRegex = /[^\s.,!?;:()"‘’“”]+/g;
+  const tokenRegex = /[\p{L}\p{M}\p{N}'’]+/gu;
   let m: RegExpExecArray | null;
   while ((m = tokenRegex.exec(text)) !== null) {
     const rawTok = m[0];
-    const cleanTok = rawTok.replace(/^'+|'+$/g, '').toLowerCase();
+    const cleanTok = rawTok
+      .replace(/’/g, "'")
+      .replace(/^'+|'+$/g, '')
+      .toLowerCase();
     if (NEGATION_MARKERS.has(cleanTok)) {
       spans.push({ start: m.index, end: m.index + rawTok.length });
     }
@@ -284,6 +308,10 @@ export function extractTerms(
       reason: 'Multiple conflicting interest calculation methods stated',
     });
     result.method = undefined;
+    if (hasZeroInterest) {
+      result.rateBps = undefined;
+      result.ratePeriod = undefined;
+    }
   } else if (methodCandidates.size === 1 && !(hasZeroInterest && rateCandidates.length > 1)) {
     result.method = Array.from(methodCandidates)[0];
   }

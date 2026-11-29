@@ -385,4 +385,73 @@ describe('Final Pass 2 Consolidated Regression Corpus', () => {
       expect(r1.errors).toHaveLength(0);
     });
   });
+
+  describe('Section 11: Final Pass 2 Patch (Danda, Expanded Markers, Conflicting Zero-Interest Methods)', () => {
+    it('detects negation with Devanagari danda (।) and double danda (॥) punctuation', () => {
+      const dandaCases = [
+        'नहीं। दस हज़ार रुपये',
+        'दस हज़ार रुपये नहीं।',
+        'nahi। 10000 rupees',
+        '10000 rupees nahi।',
+        'नहीं॥ दस हज़ार रुपये',
+        'दस हज़ार रुपये नहीं॥',
+        'nahi॥ 10000 rupees',
+        '10000 rupees nahi॥',
+      ];
+      for (const phrase of dandaCases) {
+        const res = extractTerms(phrase);
+        expect(res.principalPaise, `principalPaise must be undefined for "${phrase}"`).toBeUndefined();
+        expect(res.errors.some((e) => e.code === 'NEGATED_VALUE'), `Expected NEGATED_VALUE for "${phrase}"`).toBe(true);
+      }
+    });
+
+    it('rejects financial values combined with every expanded negation marker and curly apostrophe', () => {
+      const expandedMarkers = [
+        'nhi',
+        'nah',
+        'nope',
+        'nai',
+        'naahi',
+        "isn't",
+        'isn’t',
+        'isnt',
+        "doesn't",
+        'doesn’t',
+        'doesnt',
+        "wasn't",
+        'wasn’t',
+        'wasnt',
+        'don’t',
+        'ghalat',
+        'incorrect',
+        'cancelled',
+        'canceled',
+        'forget',
+        'ignore',
+        'scrap',
+        'mistake',
+        'नहि',
+        'नहिं',
+      ];
+      for (const marker of expandedMarkers) {
+        const res = extractTerms(`${marker} 10000 rupees`);
+        expect(res.principalPaise, `principalPaise must be undefined for "${marker} 10000 rupees"`).toBeUndefined();
+        expect(res.errors.some((e) => e.code === 'NEGATED_VALUE'), `Expected NEGATED_VALUE for "${marker}"`).toBe(true);
+      }
+    });
+
+    it('produces blocking ambiguity without accepted financial terms for conflicting zero-interest methods', () => {
+      for (const phrase of [
+        'byaj nahi simple',
+        'byaj nahi compound',
+        'zero interest compound',
+      ]) {
+        const res = extractTerms(phrase);
+        expect(res.rateBps, `rateBps must be undefined for "${phrase}"`).toBeUndefined();
+        expect(res.ratePeriod, `ratePeriod must be undefined for "${phrase}"`).toBeUndefined();
+        expect(res.method, `method must be undefined for "${phrase}"`).toBeUndefined();
+        expect(res.ambiguities.some((a) => a.field === 'method'), `Expected method ambiguity for "${phrase}"`).toBe(true);
+      }
+    });
+  });
 });
