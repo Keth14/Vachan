@@ -1,0 +1,81 @@
+{
+  "description": "Independent crypto fixtures for Vachan v0.1. Copy verbatim to tests/fixtures/crypto-fixtures.json. Do not regenerate with the code under test.",
+  "knownAnswer": {
+    "message": "{\"a\":1}",
+    "messageSha256": "015abd7f5cc57a2dd94b7590f04ad8084273905ee33ec5cebeae62276a97f862",
+    "publicKeyUncompressedHex": "0460fed4ba255a9d31c961eb74c6356d68c049b8923b61fa6ce669622e60f29fb67903fe1008b8bc99a41ae9e95628bc64f2f1b20c2d7e9f5177a3c294d4462299",
+    "signatureCompactLowS": "040497876fdc8a2aacc523729dac4ebbbca0aaa9520819e82b7a922fe45891a95b5101891bfc181a6e52d0cedc12cd6c19181a18e03b8f9e6c143949ca38f9a7",
+    "signatureCompactHighS": "e0267fe4daf126b853e790b6c64cb4c4d2f0e944e0b8f2dc24c183ed2706b2678bd451b67259a83f664b690070b82afc4a43dc58046a0a64d427094549d05907",
+    "note": "Generated independently with Python cryptography/OpenSSL (SHA-256 applied exactly once). Test-only key; not a secret."
+  },
+  "goldenPackage": {
+    "record": {
+      "schema": "vachan.agreement/0.1",
+      "agreementId": "7b1e6c2a-4d3f-4a58-9c1b-2f6d8e0a4b11",
+      "mode": "demo",
+      "createdAt": "2026-11-28T10:00:00Z",
+      "language": "en-IN",
+      "inputMode": "typed",
+      "parties": {
+        "lender": {
+          "name": "Test Lender"
+        },
+        "borrower": {
+          "name": "Test Borrower"
+        }
+      },
+      "terms": {
+        "principalPaise": 1000000,
+        "rateBps": 200,
+        "ratePeriod": "month",
+        "method": "simple",
+        "durationMonths": 12,
+        "durationStartsOn": "money_received",
+        "repayment": "single_payment_at_end"
+      },
+      "computed": {
+        "totalPaise": 1240000,
+        "interestPaise": 240000
+      },
+      "disbursement": {
+        "status": "received_in_full"
+      },
+      "comprehension": {
+        "result": "correct",
+        "attempts": 1
+      },
+      "confirmations": [
+        {
+          "role": "borrower",
+          "termsHash": "4a84a80c2ac82ecc2f65b8a6c6ef4a46e26629f1ee6c4d111491a1793519a7e5",
+          "at": "2026-11-28T10:02:00Z",
+          "via": "tap"
+        },
+        {
+          "role": "lender",
+          "termsHash": "4a84a80c2ac82ecc2f65b8a6c6ef4a46e26629f1ee6c4d111491a1793519a7e5",
+          "at": "2026-11-28T10:03:00Z",
+          "via": "tap"
+        }
+      ],
+      "notRecorded": "This record covers only: amount, interest, duration, one payment at the end, and whether the money was received. Anything else the parties agreed is not recorded.",
+      "disclaimers": {
+        "identity": "Names are self-declared and not verified.",
+        "legal": "Record of what was said. Not legal advice.",
+        "time": "Timestamps are device-reported."
+      }
+    },
+    "recordHash": "1fc2fa367761627c7ef2a5a2367e39f4252951f19ca2ebc574a7040cf3851e83",
+    "signature": {
+      "alg": "ECDSA-P256-SHA256",
+      "publicKey": "0460fed4ba255a9d31c961eb74c6356d68c049b8923b61fa6ce669622e60f29fb67903fe1008b8bc99a41ae9e95628bc64f2f1b20c2d7e9f5177a3c294d4462299",
+      "value": "5935d21fe59ae54ec9c144581ad742065a78b43edccc4837328cde0a70269b5a29bf266d94eb1d65b2354fd57f97369bb95b3059f8f6ddecaa81b4629cb644a4"
+    }
+  },
+  "goldenExpected": {
+    "termsHash": "4a84a80c2ac82ecc2f65b8a6c6ef4a46e26629f1ee6c4d111491a1793519a7e5",
+    "recordHash": "1fc2fa367761627c7ef2a5a2367e39f4252951f19ca2ebc574a7040cf3851e83",
+    "agreementFingerprint": "1FC2 · FA36 · 7761",
+    "signerKeyId": "B18B · 86CE · 1389"
+  }
+}
