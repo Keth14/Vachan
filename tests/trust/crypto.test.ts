@@ -2,7 +2,6 @@ import { describe, it, expect } from 'vitest';
 import fixtures from '../fixtures/crypto-fixtures.json';
 import {
   generateKeyPair,
-  signRecord,
   buildPackage,
   verifySignature,
   computeTermsHash,

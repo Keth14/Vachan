@@ -10,12 +10,9 @@ import {
   buildPackage,
   computeTermsHash,
   computeRecordHash,
-  formatAgreementFingerprint,
   formatSignerKeyId,
 } from '../../src/engines/trust/crypto';
-import { canonicalize } from '../../src/engines/trust/canonical';
 import { generateAgreementId } from '../../src/engines/trust/id';
-import { hexToBytes } from '@noble/hashes/utils';
 
 describe('Independent Verification Contract (Task 6 & 7, SPEC 11.5)', () => {
   const goldenPkg = fixtures.goldenPackage as unknown as ExportPackage;
