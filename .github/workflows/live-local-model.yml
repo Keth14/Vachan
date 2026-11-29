@@ -1,0 +1,23 @@
+name: Real local model smoke
+on:
+  pull_request:
+    branches: ["main"]
+    paths: ["compose.local-ai.yml", "server/**", "src/engines/conversation/semantic.ts"]
+permissions:
+  contents: read
+jobs:
+  model:
+    if: github.head_ref == 'feat/semantic-conversation'
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose -f docker-compose.yml -f compose.local-ai.yml config --quiet
+      - run: docker compose -f docker-compose.yml -f compose.local-ai.yml up --build -d --wait --wait-timeout 600
+      - run: sudo apt-get update -qq && sudo apt-get install -y espeak-ng
+      - run: espeak-ng -v en-in -s 145 -w /tmp/vachan-test.wav "I borrowed two thousand rupees. I will return it in six months."
+      - run: node server/smoke-live.mjs /tmp/vachan-test.wav
+      - if: failure()
+        run: docker compose -f docker-compose.yml -f compose.local-ai.yml logs --tail 50
+      - if: always()
+        run: docker compose -f docker-compose.yml -f compose.local-ai.yml down

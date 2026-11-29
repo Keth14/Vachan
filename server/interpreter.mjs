@@ -13,7 +13,7 @@ export function readConfig(env = process.env, kind = 'AI') {
   try {
     const parsed = new URL(url);
     if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password || parsed.hash) return null;
-    const local = ['localhost', '127.0.0.1', 'host.docker.internal', 'ollama'].includes(parsed.hostname);
+    const local = ['localhost', '127.0.0.1', 'host.docker.internal', 'ollama', 'speaches'].includes(parsed.hostname);
     if (!local && parsed.protocol !== 'https:') return null;
     return { url: parsed.href, model, key: env['VACHAN_' + kind + '_KEY']?.trim() || '', local };
   } catch { return null; }
@@ -34,9 +34,9 @@ export function validateRequest(input) {
 export async function extractWithModel(config, input, fetcher = fetch, signal) {
   const response = await fetcher(config.url, {
     method: 'POST', redirect: 'error',
-    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(40000)]) : AbortSignal.timeout(40000),
+    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(config.local ? 95000 : 40000)]) : AbortSignal.timeout(config.local ? 95000 : 40000),
     headers: { 'Content-Type': 'application/json', ...(config.key ? { Authorization: 'Bearer ' + config.key } : {}) },
-    body: JSON.stringify({ model: config.model, temperature: 0, max_tokens: 1400, response_format: { type: 'json_object' },
+    body: JSON.stringify({ model: config.model, temperature: 0, max_tokens: 1200, response_format: { type: 'json_object' },
       messages: [{ role: 'system', content: SYSTEM }, { role: 'user', content: JSON.stringify(input) }] })
   });
   if (!response.ok) throw Error('provider_error');
@@ -58,7 +58,7 @@ export async function transcribeWithModel(config, bytes, mime, fetcher = fetch, 
   body.append('response_format', 'json');
   // No language forced: multilingual providers may detect Hindi/English code switching.
   const response = await fetcher(config.url, { method: 'POST', redirect: 'error',
-    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(45000)]) : AbortSignal.timeout(45000),
+    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(config.local ? 95000 : 45000)]) : AbortSignal.timeout(config.local ? 95000 : 45000),
     headers: config.key ? { Authorization: 'Bearer ' + config.key } : {}, body });
   if (!response.ok) throw Error('provider_error');
   const raw = await response.text();

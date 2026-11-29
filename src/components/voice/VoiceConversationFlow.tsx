@@ -306,9 +306,8 @@ export const VoiceConversationFlow: React.FC<Props> = ({
   const advanceAfterUnderstanding = (nextU: ConversationUnderstanding) => {
     if (nextU.semanticIssue) {
       setStage('CLARIFY');
-      const label = isHiRef.current ? 'एक शर्त साफ़ नहीं है। कृपया बताइए कि आखिर में क्या तय हुआ।' : 'One condition is unclear or cannot be recorded as stated. Please tell me what you finally agreed to.';
       setErrorMsg(null);
-      speakPromptAndListen(nextU.semanticIssue || label, 'CLARIFY', true);
+      speakPromptAndListen(nextU.semanticIssue, 'CLARIFY', true);
       return;
     }
     const q = getNextClarificationQuestion(nextU, isHiRef.current ? 'hi' : 'en');
@@ -680,6 +679,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
   handleSegmentRef.current = handleSpokenSegment;
 
   const startListeningNow = () => {
+    isPausedRef.current = false;
     setIsPaused(false);
     setStage('LISTEN');
     const prompt = isHi
@@ -877,7 +877,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
 
         {lastHeardText && stage !== 'START' && (
           <p className="vachan-subtext" aria-live="polite">
-            {isHi ? 'सुना/दर्ज किया:' : 'Heard:'} “{lastHeardText}”
+            {isHi ? 'सुना/दर्ज किया:' : 'Heard:'} “{lastHeardText.length > 180 ? `${lastHeardText.slice(0, 180)}…` : lastHeardText}”
           </p>
         )}
 

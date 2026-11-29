@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { exactRupeesToPaise, exactPercentToBps } from './formatting';
 import { normalizeAndValidateName } from './reducer';
+import { parseNumber } from '../language';
 import { createEmptyUnderstanding, type ConversationUnderstanding } from './understanding';
 
 export type InterpreterMode = 'basic' | 'local' | 'remote';
@@ -32,6 +33,9 @@ export function decodeProposal(raw: unknown, turns: DiscussionTurn[]): Conversat
     if (!/^\d+(?:\.\d{1,2})?$/.test(v)) throw new Error('Invalid amount');
     const n = exactRupeesToPaise(v);
     if (n === null) throw new Error('Invalid amount');
+    // Independent check when the quoted number itself is unambiguous. Complex contextual evidence remains provisional.
+    const parsed = parseNumber(data[key]?.quote);
+    if (parsed.status === 'valid' && parsed.paise !== undefined && parsed.paise !== n) return undefined;
     return n;
   };
   u.parties.lenderName = name('lender');
@@ -89,7 +93,7 @@ export async function getInterpreterMode(signal?: AbortSignal): Promise<Interpre
   return (await getInterpreterStatus(signal)).mode;
 }
 export async function interpretDiscussion(turns: DiscussionTurn[], language: 'en' | 'hi', signal: AbortSignal): Promise<ConversationUnderstanding> {
-  const r = await fetch('/api/interpret', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ turns, language }), signal });
+  const r = await fetch('/api/interpret', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ turns, language }), signal: AbortSignal.any([signal, AbortSignal.timeout(110000)]) });
   if (!r.ok) throw new Error('Interpreter unavailable');
   return decodeProposal(await r.json(), turns);
 }

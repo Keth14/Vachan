@@ -87,7 +87,7 @@ export function captureAudio(win: any, opts: Options): CaptureHandle {
         const audio = new Blob(chunks, { type });
         chunks = [];
         opts.onProcessing();
-        requestDeadline = setTimeout(() => fail('Transcription took too long'), 50000);
+        requestDeadline = setTimeout(() => fail('Transcription took too long'), 105000);
         try {
           const r = await win.fetch('/api/transcribe', { method: 'POST', body: audio, headers: { 'Content-Type': type }, signal: abort.signal });
           if (!r.ok) throw Error('Transcription unavailable');
