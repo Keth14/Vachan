@@ -29,6 +29,8 @@ await page.addInitScript(()=>{
 });
 const prompt=()=>page.locator('.vachan-central-prompt');
 const status=()=>page.locator('.vachan-orb-status');
+// Poll through normal DOM locators, not injected eval; retain production CSP.
+async function poll(check,timeout=120000){const end=Date.now()+timeout;while(Date.now()<end){if(await check())return;await new Promise(r=>setTimeout(r,250));}throw Error('Browser state did not advance: '+await page.locator('main').innerText());}
 const screenshot=async(name)=>{await page.screenshot({path:base+'/'+name+'.png',fullPage:true});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true,'horizontal overflow');};
 const waitListening=()=>page.getByRole('button',{name:'Listening...'}).waitFor({timeout:45000});
 async function feed(name,initial=false){
@@ -57,10 +59,10 @@ try{
   // A bounded number of missing-field clarifications. No keyboard input.
   let asked=0;
   for(;;){
-    await page.waitForFunction(()=>{
-      const p=document.querySelector('.vachan-central-prompt')?.textContent||'';
-      return /who is giving|who is lending|who is borrowing|how many months|received the money|is lending.+will return/i.test(p)&&!document.querySelector('.vachan-central-orb:disabled');
-    },{},{timeout:120000});
+    await poll(async()=>{
+      const p=await prompt().textContent();
+      return /who is giving|who is lending|who is borrowing|how many months|received the money|is lending.+will return/i.test(p||'')&&await page.locator('.vachan-central-orb').isEnabled();
+    });
     if(await page.getByText('Yes, correct →').isVisible())break;
     const q=await prompt().innerText();
     if(/who is giving|who is lending/i.test(q))await feed('ram');
@@ -69,7 +71,7 @@ try{
     else if(/received the money/i.test(q))await feed('yes');
     else throw Error('Unexpected question: '+q);
     assert.ok(++asked<=3,'too many clarifications');
-    await page.waitForFunction(old=>document.querySelector('.vachan-central-prompt')?.textContent!==old,q,{timeout:120000});
+    await poll(async()=>await prompt().textContent()!==q);
   }
   const summary=await prompt().innerText();
   console.log('Real browser summary:',summary,'questions:',asked);
@@ -80,7 +82,7 @@ try{
   await feed('yes');
   await page.getByText('I am Krishna').click({timeout:45000});
   await feed('repayment');
-  await page.waitForFunction(()=>document.querySelector('.vachan-central-prompt')?.textContent?.includes('do you agree to these terms'),{},{timeout:45000});
+  await poll(async()=>(await prompt().textContent())?.includes('do you agree to these terms'),45000);
   await feed('yes');
   await page.getByText('I am Ram').click({timeout:45000});
   await feed('yes');
