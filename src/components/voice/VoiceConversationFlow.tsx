@@ -82,17 +82,19 @@ export const VoiceConversationFlow: React.FC<Props> = ({
   const [sealedPkg, setSealedPkg] = useState<ExportPackage | null>(null);
   const [rejectionSource, setRejectionSource] = useState<'borrower' | 'lender'>('borrower');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [semanticStatus, setSemanticStatus] = useState<SemanticStatus>({mode:'disabled',ready:false});
+  const [semanticStatus, setSemanticStatus] = useState<SemanticStatus>({mode:import.meta.env.DEV?'disabled':'unavailable',ready:false});
+  const [statusLoaded,setStatusLoaded]=useState(import.meta.env.DEV);
   const [semanticBusy, setSemanticBusy] = useState(false);
   const [semanticFailed, setSemanticFailed] = useState(false);
   const [explicitBasic, setExplicitBasic] = useState(false);
-  const semanticStatusRef = useRef<SemanticStatus>({mode:'disabled',ready:false});
+  const semanticStatusRef = useRef<SemanticStatus>({mode:import.meta.env.DEV?'disabled':'unavailable',ready:false});
   const semanticTurnsRef = useRef<SemanticTurn[]>([]);
   const semanticRequestRef = useRef<AbortController | null>(null);
   const semanticQuestionRef = useRef<string | undefined>(undefined);
   const basicRef = useRef(false);
   const semanticEnabled = () => semanticStatusRef.current.mode !== 'disabled' && !basicRef.current;
   const useSemantic = () => semanticEnabled();
+  const speakConsentRef = useRef<(s:SemanticStatus)=>void>(()=>{});
 
 
   const sessionIdRef = useRef(`voice-${Date.now()}`);
@@ -131,6 +133,8 @@ export const VoiceConversationFlow: React.FC<Props> = ({
       if(abort.signal.aborted)return;
       semanticStatusRef.current = s;
       setSemanticStatus(s);
+      setStatusLoaded(true);
+      if(stageRef.current==='START' && s.mode!=='disabled')speakConsentRef.current(s);
     });
     return () => {abort.abort();semanticRequestRef.current?.abort();};
   }, []);
@@ -481,10 +485,8 @@ export const VoiceConversationFlow: React.FC<Props> = ({
     if (curStage === 'LISTEN' || curStage === 'CLARIFY' || curStage === 'REVIEW') inputsRef.current[via] = true;
 
     if (curStage === 'LISTEN') {
-      if(useSemantic()){
-        appendSemanticTurn(text);
-        return;
-      }
+      if(!appendSemanticTurn(text))return;
+      if(useSemantic())return;
       const nextU = processConversationSegment(understandingRef.current, text);
       understandingRef.current = nextU;
       setUnderstanding(nextU);
@@ -647,6 +649,14 @@ export const VoiceConversationFlow: React.FC<Props> = ({
 
   handleSegmentRef.current = handleSpokenSegment;
 
+  speakConsentRef.current = (s) => {
+    const remote=s.mode==='remote'||s.speech==='remote';
+    const msg=isHiRef.current
+      ? (remote?'बातचीत की आवाज़ या लिखित रूप कॉन्फ़िगर की गई ऑनलाइन AI सेवा को भेजा जा सकता है। सेवा अपने नियमों के अनुसार इसे संसाधित करती है। वचन ऑडियो या पूरी बातचीत सहेजता नहीं है। दोनों सहमत हों तो नीचे दबाएँ।':'वचन आपकी बातचीत सुनकर रिकॉर्ड बनाता है। आवाज़ की पहचान ब्राउज़र या इस सर्वर पर होती है। वचन ऑडियो या पूरी बातचीत सहेजता नहीं है। दोनों सहमत हों तो नीचे दबाएँ।')
+      : (remote?'Vachan may send your speech or transcript to the configured online AI service, which processes it under its own terms. Vachan does not save your audio or full conversation. Both people, tap agree to begin.':'Vachan listens to your discussion to make a record. Speech is processed by your browser or this server. Vachan does not save audio or the full conversation. Both people, tap agree to begin.');
+    setSpokenNotice(msg);
+    voiceCtrlRef.current?.speak(msg,langTagRef.current,speedRef.current);
+  };
   const startListeningNow = () => {
     setIsPaused(false);
     setStage('LISTEN');
@@ -658,6 +668,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
 
   // Auto-start as soon as BOTH participants tap agree (2 taps total, zero extra Start button!)
   const handleConsentTap = (who: 'borrower' | 'lender') => {
+    if(!statusLoaded)return;
     const nextB = who === 'borrower' ? !borrowerConsent : borrowerConsent;
     const nextL = who === 'lender' ? !lenderConsent : lenderConsent;
     setBorrowerConsent(nextB);
@@ -823,10 +834,11 @@ export const VoiceConversationFlow: React.FC<Props> = ({
         </div>
 
         <h2 className="vachan-central-prompt">{semanticBusy ? (isHi?'आपकी पूरी बातचीत समझ रहा है…':'Understanding your discussion…') : spokenNotice}</h2>
-        {stage === 'START' && semanticStatus.mode !== 'disabled' && !explicitBasic && (
+        {stage === 'START' && !statusLoaded && <p className="vachan-subtext" role="status">{isHi?'वचन तैयार हो रहा है…':'Getting Vachan ready…'}</p>}
+        {stage === 'START' && statusLoaded && semanticStatus.mode !== 'disabled' && !explicitBasic && (
           <p className="vachan-subtext" role="status">{semanticStatus.mode === 'remote'
             ? (isHi?'आपकी लिखित बातचीत कॉन्फ़िगर की गई AI सेवा को भेजी जाएगी।':'Your transcribed discussion will be sent to the configured AI service.')
-            : (isHi?'बातचीत को इस सर्वर पर स्थानीय AI समझता है।':'A local AI on this server interprets your discussion.')}
+            : semanticStatus.mode==='unavailable' ? (isHi?'समझने वाला मॉडल अभी उपलब्ध नहीं है।':'The interpreter is currently unreachable.') : (isHi?'बातचीत को इस सर्वर पर स्थानीय AI समझता है।':'A local AI on this server interprets your discussion.')}
             {!semanticStatus.ready && (isHi?' पहली बार मॉडल तैयार हो रहा हो सकता है।':' The model may still be preparing on first use.')}
           </p>
         )}
@@ -837,6 +849,12 @@ export const VoiceConversationFlow: React.FC<Props> = ({
               setSemanticFailed(false);setErrorMsg(null);setStage('LISTEN');
               speakPromptAndListen(isHi?'बात जारी रखें।':'Keep talking.','LISTEN',true,true);
             }}>{isHi?'बात जारी रखें':'Keep talking'}</button>
+            <button type="button" className="vachan-link-btn" onClick={()=>{
+              basicRef.current=true;setExplicitBasic(true);setSemanticFailed(false);setErrorMsg(null);
+              let next=createEmptyUnderstanding();
+              for(const turn of semanticTurnsRef.current.filter(t=>!t.question))next=processConversationSegment(next,turn.text);
+              understandingRef.current=next;setUnderstanding(next);advanceAfterUnderstanding(next);
+            }}>{isHi?'सीमित ऑफ़लाइन तरीका अपनाएँ':'Use basic offline mode'}</button>
           </div>
         )}
         {semanticBusy && <button type="button" className="vachan-secondary-btn" onClick={()=>{
@@ -904,6 +922,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
             <button
               type="button"
               className={`vachan-check-btn ${borrowerConsent ? 'checked' : ''}`}
+              disabled={!statusLoaded}
               aria-pressed={borrowerConsent}
               onClick={() => handleConsentTap('borrower')}
             >
@@ -913,6 +932,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
             <button
               type="button"
               className={`vachan-check-btn ${lenderConsent ? 'checked' : ''}`}
+              disabled={!statusLoaded}
               aria-pressed={lenderConsent}
               onClick={() => handleConsentTap('lender')}
             >

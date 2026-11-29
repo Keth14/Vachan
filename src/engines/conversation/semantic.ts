@@ -3,9 +3,9 @@ import { exactPercentToBps, exactRupeesToPaise } from './formatting';
 import { normalizeAndValidateName } from './reducer';
 import type { ConversationUnderstanding } from './understanding';
 
-export type SemanticMode = 'local' | 'remote' | 'disabled';
+export type SemanticMode = 'local' | 'remote' | 'disabled' | 'unavailable';
 export interface SemanticTurn { text: string; question?: string }
-export interface SemanticStatus { mode: SemanticMode; ready: boolean }
+export interface SemanticStatus { mode: SemanticMode; ready: boolean; speech?: 'local' | 'remote' | 'browser'; speechReady?: boolean }
 const money = z.string().regex(/^\d+(?:\.\d{1,2})?$/).max(18);
 const fact = <T extends z.ZodTypeAny>(value:T) => z.object({value,quote:z.string().min(1).max(240)}).strict().nullable();
 export const SemanticSchema = z.object({
@@ -26,14 +26,14 @@ export function interpretSemanticResult(raw:unknown,turns:SemanticTurn[]):Conver
   const grounded=<T>(f:{value:T;quote:string}|null):T|undefined=>{
     if(!f)return undefined;
     const q=normalized(f.quote);
-    if(!q||!texts.some(t=>t.includes(q))) throw new Error('ungrounded_proposal');
+    if(!q||!texts.some(t=>t.includes(q))) return undefined;
     return f.value;
   };
   const name=(f:typeof parsed.lenderName)=>{
     const n=grounded(f);
     if(n===undefined)return undefined;
     const checked=normalizeAndValidateName(n);
-    if(!checked.valid||!normalized(f!.quote).includes(normalized(n))||!/[\p{L}]/u.test(n))throw new Error('ungrounded_name');
+    if(!checked.valid||!normalized(f!.quote).includes(normalized(n))||!/[\p{L}]/u.test(n))return undefined;
     return checked.normalized;
   };
   const lenderName=name(parsed.lenderName),borrowerName=name(parsed.borrowerName);
@@ -66,11 +66,11 @@ export function interpretSemanticResult(raw:unknown,turns:SemanticTurn[]):Conver
 export async function getSemanticStatus(signal?:AbortSignal):Promise<SemanticStatus>{
   try{
     const r=await fetch('/api/semantic/status',{cache:'no-store',signal});
-    if(!r.ok)return {mode:'disabled',ready:false};
+    if(!r.ok)return {mode:import.meta.env.DEV?'disabled':'unavailable',ready:false};
     const j=await r.json();
-    if(!['local','remote','disabled'].includes(j.mode)||typeof j.ready!=='boolean')return {mode:'disabled',ready:false};
+    if(!['local','remote','disabled'].includes(j.mode)||typeof j.ready!=='boolean')return {mode:import.meta.env.DEV?'disabled':'unavailable',ready:false};
     return j;
-  }catch{return {mode:'disabled',ready:false};}
+  }catch{return {mode:import.meta.env.DEV?'disabled':'unavailable',ready:false};}
 }
 export async function extractSemantic(turns:SemanticTurn[],language:'hi'|'en',signal:AbortSignal):Promise<ConversationUnderstanding>{
   if(!turns.length)return {segments:[],parties:{},terms:{}};
