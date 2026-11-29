@@ -230,5 +230,137 @@ Container Healthcheck Inspection:
   5. Live Docker build, container healthcheck, HTTP headers, and browser rendering verified.
 
 ### Gemini (Multilingual & Regional Review)
-- Status: *Awaiting inspection*
-- Notes:
+- Status: *Ready for inspectable lexicon evaluation (Pass 2)*
+- Inspectable lexicon exported in `src/engines/language/lexicon.ts`.
+
+---
+
+## 7. Pass 2: Language Engine Implementation & Verification
+
+### A. Summary of Implementation
+- **Module Path:** `src/engines/language/`
+- **Tests Path:** `tests/language/`
+- **Design Philosophy:** Pure, deterministic, zero-network, zero-LLM natural language parsing engine for typed text and browser voice transcripts (English, Devanagari Hindi, Romanized Hindi, Hinglish).
+- **Files Added:**
+  - `src/engines/language/types.ts`: Domain types for normalization, numbers, terms, consent, and contradictions.
+  - `src/engines/language/normalize.ts`: NFC normalization, lowercase, Devanagari numerals (०-९ -> 0-9), zero-width character stripping, comma grouping validation.
+  - `src/engines/language/lexicon.ts`: Complete English (0-100), Hindi Devanagari (0-100), and Romanized Hindi (0-100) lexicons with spelling variants, multipliers, and special Hindi forms (`dedh`, `dhai`, `sawa`, `sadhe`).
+  - `src/engines/language/numbers.ts`: Exact number parser with exact arithmetic, bounds checking, decimal precision checks, and alternative/disjunctive ambiguity handling.
+  - `src/engines/language/terms.ts`: Semantic term classification (money, rate, period, method, duration) with missing-period detection, unsupported duration unit refusal, and context fallback.
+  - `src/engines/language/consent.ts`: Strict whole-utterance yes/no/unclear classifier with approved affirmative/negative lists, filler stripping, length checks, and negation precedence.
+  - `src/engines/language/contradiction.ts`: Explicit contradiction detector comparing newly extracted candidates against existing confirmed terms.
+  - `src/engines/language/index.ts`: Unified public entrypoint.
+- **Tests Added (156 new tests across 8 test suites, 264 total repository tests):**
+  - `tests/language/normalize.test.ts` (8 tests)
+  - `tests/language/lexicon.test.ts` (10 tests)
+  - `tests/language/numbers.test.ts` (32 tests)
+  - `tests/language/terms.test.ts` (36 tests)
+  - `tests/language/consent.test.ts` (57 tests)
+  - `tests/language/contradiction.test.ts` (6 tests)
+  - `tests/language/adversarial.test.ts` (6 tests)
+  - `tests/language/index.test.ts` (1 test)
+
+### B. Public Interfaces and Example Calls
+
+```typescript
+import {
+  normalizeInput,
+  parseNumber,
+  extractTerms,
+  interpretConsent,
+  detectContradictions,
+  NUMBER_LEXICON,
+} from './engines/language';
+
+// 1. Input Normalization
+const norm = normalizeInput('१०,००० RUPEES \u200B');
+// => { normalized: '10000 rupees', tokens: ['10000', 'rupees'], hasMalformedGrouping: false }
+
+// 2. Exact Number Parsing
+const num = parseNumber('dedh lakh');
+// => { status: 'valid', value: 150000, paise: 15000000, decimalPlaces: 0, rawMatched: 'dedh lakh' }
+
+// 3. Ambiguous Number Parsing
+const amb = parseNumber('das ya bees hazaar');
+// => { status: 'ambiguous', candidates: [10000, 20000], reason: 'Multiple alternative values stated' }
+
+// 4. Term Extraction with Missing Period
+const terms = extractTerms('do rupaye saikda');
+// => { rateBps: 200, ratePeriod: 'missing', unclassifiedNumbers: [], ambiguities: [], unsupportedUnits: [], errors: [] }
+
+// 5. Money Without Rate
+const moneyOnly = extractTerms('5 rupees per month');
+// => { principalPaise: 500, rateBps: undefined } (Acceptance P4)
+
+// 6. Unsupported Duration Refusal
+const unsupp = extractTerms('30 days');
+// => { unsupportedUnits: [{ unit: 'days', raw: '30 days' }] } (Acceptance P5)
+
+// 7. Context-Aware Bare Number Parsing
+const bareCtx = extractTerms('10000', { expectedField: 'principal' });
+// => { principalPaise: 1000000 }
+
+// 8. Strict Whole-Utterance Consent
+const consentYes = interpretConsent('theek hai');
+// => { intent: 'yes', matchedPhrase: 'theek hai', isSilence: false }
+
+const consentNo = interpretConsent('sahi nahi hai');
+// => { intent: 'no', matchedPhrase: 'sahi nahi hai', isSilence: false }
+
+const consentUnclear = interpretConsent('haan nahi');
+// => { intent: 'unclear', isSilence: false }
+
+const consentSilence = interpretConsent('');
+// => { intent: 'unclear', isSilence: true }
+
+// 9. Contradiction Detection
+const check = detectContradictions(
+  { principalPaise: 1000000 },
+  { principalPaise: 2000000, unclassifiedNumbers: [], ambiguities: [], unsupportedUnits: [], errors: [] }
+);
+// => { hasContradiction: true, contradictions: [{ field: 'principalPaise', existingValue: 1000000, proposedValue: 2000000, ... }] }
+```
+
+### C. Acceptance Criteria (P1 – P8)
+
+| ID | Criterion | Spec Ref | Status | Evidence / Verification |
+|---|---|---|---|---|
+| **P1** | All required parser cases from SPEC 8.3 pass | SPEC 8.3 | **Verified** | Verified across `tests/language/numbers.test.ts` and `tests/language/terms.test.ts`. |
+| **P2** | Hindi Romanized, Hindi Devanagari, and English 1-100 numbers parse correctly | SPEC 8.1 | **Verified** | Complete coverage across 1..100 in `tests/language/lexicon.test.ts` and `tests/language/numbers.test.ts`. |
+| **P3** | Missing rate periods are explicitly identified without defaulting | SPEC 8.2 | **Verified** | `"do rupaye saikda"` and `"dedh percent"` return `ratePeriod: 'missing'` in `tests/language/terms.test.ts`. |
+| **P4** | Money words alone never become percentage rates | SPEC 8.2 | **Verified** | `"5 rupees per month"` returns `principalPaise: 500` and `rateBps: undefined` in `tests/language/terms.test.ts`. |
+| **P5** | Unsupported duration units (days, weeks, dates) are refused, not converted | SPEC 8.2 | **Verified** | `"30 days"`, `"two weeks"`, and `"December mein"` return explicit `unsupportedUnits` entries in `tests/language/terms.test.ts`. |
+| **P6** | Ambiguity and contradictions are surfaced without guessing | SPEC 8.3, 8.5 | **Verified** | Disjunctive expressions return `{ status: 'ambiguous' }` and conflicting fields return `{ hasContradiction: true }`. |
+| **P7** | Exact whole-utterance consent classification works; silence never confirms | SPEC 8.4 | **Verified** | Verified against all 18 approved YES phrases, 14 approved NO phrases, 14 required UNCLEAR phrases, silence, and >8 word inputs in `tests/language/consent.test.ts`. |
+| **P8** | No network or LLM dependency | SPEC 8 | **Verified** | Pure in-memory TypeScript module with zero runtime I/O, zero network calls, zero external API keys. |
+
+### D. Test Coverage Summary
+
+- **Total Test Suites:** 15 passed (15)
+- **Total Tests:** 264 passed (264)
+- **Engine Statement Coverage:**
+  - `src/engines/finance/`: **96.99%**
+  - `src/engines/trust/`: **93.66%**
+  - `src/engines/language/`: **96.42%**
+  - **All engines overall:** **95.39%** (Branch: 92.80%, Functions: 100%, Lines: 95.39%)
+
+### E. Known Parser Limitations & Builder Notes
+
+1. **Duration Unit Scope:** Vachan v0.1 supports repayment durations in integer months (1 to 120 months) or years converted to integer months. Days, weeks, fractional months (e.g. 2.5 months), and calendar target dates are explicitly unsupported and refused per SPEC 8.2.
+2. **Context Requirement for Bare Numbers:** In accordance with SPEC 8.2, a bare number (e.g., "10000") is unclassified unless the caller supplies `expectedField`. This prevents the engine from arbitrarily guessing whether a number represents principal, rate, or duration during free collection.
+3. **Multi-Rate Disjunction:** Utterances containing disjunctive numbers (e.g., "das ya bees hazaar") return ambiguous status with all candidate values so the caller can prompt for clarification.
+
+### F. Unresolved Linguistic Questions & Reviewer Delegation
+
+1. **Gemini Linguistic Evaluation Target (U8):**
+   - File to inspect: `src/engines/language/lexicon.ts`
+   - Scope: Verify regional phonetic transcriptions for Romanized Hindi numerals 1 to 100, Devanagari spellings (e.g. छः vs छह, पाँच vs पांच), and special Hindi multipliers (`dedh`, `dhai`, `sawa`, `sadhe`).
+   - Note: Lexicon tests verify structural correctness; native speaker and Gemini validation remain pending.
+2. **Claude Adversarial Review Target:**
+   - Files to inspect:
+     - `src/engines/language/numbers.ts`
+     - `src/engines/language/terms.ts`
+     - `src/engines/language/consent.ts`
+     - `tests/language/adversarial.test.ts`
+   - Scope: Boundary checks, prototype pollution resistance, regular expression denial of service (ReDoS) safety on 10,000+ character strings, and whole-utterance consent boundaries.
+
