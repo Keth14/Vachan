@@ -518,12 +518,13 @@ export const VoiceConversationFlow: React.FC<Props> = ({
       understandingRef.current = next;
       setUnderstanding(next);
       advanceAfterUnderstanding(next);
-    }).catch(() => {
+    }).catch((err:unknown) => {
       if (controller.signal.aborted || analysisRef.current !== controller) return;
       analysisRef.current = null;
       setIsAnalyzing(false);
       setAnalysisFailed(true);
-      const msg = isHiRef.current ? 'अभी बात समझने वाली सेवा नहीं चली। आपकी बात यहीं है। फिर कोशिश करें।' : 'The conversation service did not respond. Your discussion is still here. Please try again.';
+      const invalid=err instanceof Error&&err.message==='interpretation_invalid';
+      const msg = invalid ? (isHiRef.current?'मैं आपकी बात ठीक से समझ नहीं पाया। आपकी बातचीत यहीं है। फिर कोशिश करें।':'I could not understand the discussion reliably. Your conversation is still here. Try again.') : (isHiRef.current ? 'अभी बात समझने वाली सेवा नहीं चली। आपकी बात यहीं है। फिर कोशिश करें।' : 'The conversation service did not respond. Your discussion is still here. Please try again.');
       setErrorMsg(msg);
       setSpokenNotice(msg);
       voiceCtrlRef.current?.speak(msg, langTagRef.current, speedRef.current);

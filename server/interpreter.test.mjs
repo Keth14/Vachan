@@ -111,3 +111,11 @@ test('serves bounded local synthesized speech without contacting a model',async(
     assert.equal(calls,1);
   });
 });
+
+test('keeps supported facts when another model field has invented evidence, never accepts the invented value',async()=>{
+  await usingApi({config,fetcher:async()=>new Response(JSON.stringify({choices:[{message:{content:JSON.stringify({principalRupees:{value:'2000',quote:'two thousand'},borrower:{value:'Invented',quote:'not in transcript'}})}}]}))},async base=>{
+    const r=await fetch(base+'/api/interpret',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(request)});
+    assert.equal(r.status,200);
+    assert.deepEqual(await r.json(),{principalRupees:{value:'2000',quote:'two thousand'},borrower:null});
+  });
+});

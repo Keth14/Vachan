@@ -16,22 +16,36 @@ const SYSTEM = TASK + '\nEach field is null or {"value":"string","quote":"exact 
 const LOCAL_SYSTEM = TASK + '\nEach field is null or an array of two strings [value, exact participant quote]. Example principalRupees=["2000","two thousand"]. Never produce other shapes.';
 function expandLocal(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error('invalid_proposal');
-  return Object.fromEntries(Object.entries(value).map(([k,v]) => {
-    if (!KEYS.includes(k)) throw Error('invalid_proposal');
-    if (v === null) return [k,null];
-    if (!Array.isArray(v) || v.length !== 2 || v.some(x=>typeof x!=='string')) throw Error('invalid_proposal');
-    return [k,{value:v[0],quote:v[1]}];
-  }));
+  const out={};
+  for(const [k,v] of Object.entries(value)){
+    if(!KEYS.includes(k))throw Error('invalid_proposal');
+    if(v===null){out[k]=null;continue;}
+    if(!Array.isArray(v)||v.length!==2||v.some(x=>typeof x!=='string')){
+      if(k==='issue')throw Error('invalid_proposal');
+      out[k]=null;continue;
+    }
+    out[k]={value:v[0],quote:v[1]};
+  }
+  return out;
 }
+// Bad evidence for one field must not erase every well-supported detail.
+// Leave invalid facts missing; the user can supply the missing value explicitly.
 function validateProposal(value, input) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error('invalid_proposal');
+  const out={};
+  let rejected=0,accepted=0;
   for (const key of Object.keys(value)) {
     if (!KEYS.includes(key)) throw Error('invalid_proposal');
     const fact = value[key];
-    if (fact === null) continue;
-    if (!fact || typeof fact !== 'object' || Array.isArray(fact) || Object.keys(fact).length !== 2 || typeof fact.value !== 'string' || !fact.value.trim() || fact.value.length > 400 || typeof fact.quote !== 'string' || !fact.quote.trim() || fact.quote.length > 4000 || !input.turns.some(t=>t.text.includes(fact.quote))) throw Error('invalid_proposal');
+    if (fact === null) {out[key]=null;continue;}
+    if (!fact || typeof fact !== 'object' || Array.isArray(fact) || Object.keys(fact).length !== 2 || typeof fact.value !== 'string' || !fact.value.trim() || fact.value.length > 400 || typeof fact.quote !== 'string' || !fact.quote.trim() || fact.quote.length > 4000 || !input.turns.some(t=>t.text.includes(fact.quote))) {
+      if(key==='issue')throw Error('invalid_proposal');
+      rejected++;out[key]=null;continue;
+    }
+    accepted++;out[key]=fact;
   }
-  return value;
+  if(rejected&&!accepted)throw Error('invalid_proposal');
+  return out;
 }
 
 
@@ -164,7 +178,7 @@ export function createApi({ config = readConfig(), speechConfig = readConfig(pro
       try { input = validateRequest(JSON.parse(body.toString('utf8'))); }
       catch { return send(400, { error: 'bad_request' }); }
       try { send(200, await extractWithModel(config, input, fetcher, abort.signal)); }
-      catch { send(502, { error: 'interpretation_unavailable' }); }
+      catch (err) { const code=err?.message==='invalid_proposal'||err instanceof SyntaxError?'interpretation_invalid':'interpretation_unavailable'; console.warn('Conversation model failed:',code);send(502,{error:code}); }
     } catch { send(400, { error: 'bad_request' }); }
     finally { active--; }
   });

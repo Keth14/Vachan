@@ -119,7 +119,7 @@ export async function getInterpreterMode(signal?: AbortSignal): Promise<Interpre
 }
 export async function interpretDiscussion(turns: DiscussionTurn[], language: 'en' | 'hi', signal: AbortSignal): Promise<ConversationUnderstanding> {
   const r = await fetch('/api/interpret', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ turns, language }), signal: AbortSignal.any([signal, AbortSignal.timeout(110000)]) });
-  if (!r.ok) throw new Error('Interpreter unavailable');
+  if (!r.ok) { const data=await r.json().catch(()=>null);throw new Error(data?.error==='interpretation_invalid'?'interpretation_invalid':'Interpreter unavailable'); }
   return decodeProposal(await r.json(), turns);
 }
 

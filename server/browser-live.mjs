@@ -32,6 +32,7 @@ const status=()=>page.locator('.vachan-orb-status');
 // Poll through normal DOM locators, not injected eval; retain production CSP.
 async function poll(check,timeout=120000){const end=Date.now()+timeout;while(Date.now()<end){if(await check())return;await new Promise(r=>setTimeout(r,250));}throw Error('Browser state did not advance: '+await page.locator('main').innerText());}
 const screenshot=async(name)=>{await page.screenshot({path:base+'/'+name+'.png',fullPage:true});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true,'horizontal overflow');};
+page.on('response',async r=>{if(r.url().includes('/api/interpret')){try{console.log('Browser interpreter status',r.status(),JSON.stringify(await r.json()));}catch{}}});
 const waitListening=()=>page.getByRole('button',{name:'Listening...'}).waitFor({timeout:45000});
 async function feed(name,initial=false){
   await waitListening();
@@ -60,17 +61,20 @@ try{
   let asked=0;
   for(;;){
     await poll(async()=>{
+      if(await page.getByText('Try again',{exact:true}).isVisible())throw Error('Model failed; see captured status and evidence');
       const p=await prompt().textContent();
-      return /who is giving|who is lending|who is borrowing|how many months|received the money|is lending.+will return/i.test(p||'')&&await page.locator('.vachan-central-orb').isEnabled();
+      return /who is giving|who is lending|who is borrowing|how much money is being lent|how much will be returned|how many months|received the money|is lending.+will return/i.test(p||'')&&await page.locator('.vachan-central-orb').isEnabled();
     });
     if(await page.getByText('Yes, correct →').isVisible())break;
     const q=await prompt().innerText();
     if(/who is giving|who is lending/i.test(q))await feed('ram');
     else if(/who is borrowing/i.test(q))await feed('krishna');
+    else if(/how much money is being lent/i.test(q))await feed('principal');
+    else if(/how much will be returned/i.test(q))await feed('repayment');
     else if(/how many months/i.test(q))await feed('duration');
     else if(/received the money/i.test(q))await feed('yes');
     else throw Error('Unexpected question: '+q);
-    assert.ok(++asked<=3,'too many clarifications');
+    assert.ok(++asked<=4,'too many clarifications');
     await poll(async()=>await prompt().textContent()!==q);
   }
   const summary=await prompt().innerText();

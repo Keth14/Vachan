@@ -32,6 +32,7 @@ jobs:
           espeak-ng -v en-in -s 125 -w /tmp/vachan-krishna.wav "Krishna"
           espeak-ng -v en-in -s 125 -w /tmp/vachan-duration.wav "six months"
           espeak-ng -v en-in -s 125 -w /tmp/vachan-yes.wav "yes"
+          espeak-ng -v en-in -s 125 -w /tmp/vachan-principal.wav "two thousand rupees"
           espeak-ng -v en-in -s 125 -w /tmp/vachan-repayment.wav "two thousand two hundred rupees"
           npm install --no-save --package-lock=false playwright-core@1.51.1
           node server/browser-live.mjs
