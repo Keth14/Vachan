@@ -64,8 +64,8 @@ export const HINDI_DEVANAGARI_NUMBERS_1_TO_100: Record<number, string> = {
 
 export const HINDI_ROMAN_NUMBERS_1_TO_100: Record<number, string[]> = {
   1: ['ek'], 2: ['do'], 3: ['teen', 'tin'], 4: ['chaar', 'char'], 5: ['paanch', 'panch'],
-  6: ['chhe', 'che', 'chhah'], 7: ['saat', 'sat'], 8: ['aath', 'aat'], 9: ['nau', 'no'], 10: ['das', 'dus'],
-  11: ['gyarah', 'gyara'], 12: ['barah', 'bara'], 13: ['terah', 'tera'], 14: ['chaudah', 'chauda'], 15: ['pandrah', 'pandra'],
+  6: ['chhe', 'chhah'], 7: ['saat', 'sat'], 8: ['aath', 'aat'], 9: ['nau'], 10: ['das', 'dus'],
+  11: ['gyarah', 'gyara'], 12: ['barah', 'bara'], 13: ['terah'], 14: ['chaudah', 'chauda'], 15: ['pandrah', 'pandra'],
   16: ['solah', 'sola'], 17: ['satrah', 'satra'], 18: ['atharah', 'athara', 'attharah'], 19: ['unnees', 'unnis'], 20: ['bees', 'bis'],
   21: ['ikkees', 'ikkis'], 22: ['baaees', 'bais'], 23: ['teees', 'teis'], 24: ['chaubees', 'chaubis'], 25: ['pachis', 'pachees', 'pachchees', 'pachhis'],
   26: ['chhabbees', 'chhabbis'], 27: ['sattaees', 'sattais'], 28: ['atthaees', 'atthais'], 29: ['untees', 'untis'], 30: ['tees', 'tis'],
@@ -74,15 +74,15 @@ export const HINDI_ROMAN_NUMBERS_1_TO_100: Record<number, string[]> = {
   41: ['iktaalees', 'iktalis'], 42: ['bayaalees', 'bayalis'], 43: ['taintaalees', 'taintalis'], 44: ['chawaalees', 'chawalis'], 45: ['paintaalees', 'paintalis'],
   46: ['chhiyaalees', 'chhiyalis'], 47: ['saintaalees', 'saintalis'], 48: ['adtaalees', 'adtalis'], 49: ['unchaas', 'unchas'], 50: ['pachas', 'pachaas'],
   51: ['ikyaawan', 'ikyawan'], 52: ['baawan', 'bawan'], 53: ['tirpan'], 54: ['chauwan', 'chauvan'], 55: ['pachpan'],
-  56: ['chhappan'], 57: ['sattaawan', 'sattawan'], 58: ['atthaawan', 'atthawan'], 59: ['unsath'], 60: ['saath', 'sath'],
-  61: ['iksath'], 62: ['baasath', 'basath'], 63: ['tirsath'], 64: ['chaunsath'], 65: ['painsath'],
-  66: ['chhiyaasath', 'chhiyasath'], 67: ['sarsath'], 68: ['adsath', 'arhsath'], 69: ['unhattar'], 70: ['sattar'],
+  56: ['chhappan'], 57: ['sattaawan', 'sattawan'], 58: ['atthaawan', 'atthawan'], 59: ['unsath'], 60: ['saath'],
+  61: ['iksath'], 62: ['baasath', 'basath'], 63: ['tirsath', 'tirasath'], 64: ['chaunsath'], 65: ['painsath'],
+  66: ['chhiyaasath', 'chhiyasath'], 67: ['sarsath', 'sadsath'], 68: ['adsath', 'arhsath'], 69: ['unhattar'], 70: ['sattar'],
   71: ['ikhattar'], 72: ['bahattar'], 73: ['tihattar'], 74: ['chauhattar'], 75: ['pachhattar'],
-  76: ['chhihattar'], 77: ['sathattar'], 78: ['athhattar'], 79: ['unyaasi', 'unyasi'], 80: ['assee', 'assi'],
+  76: ['chhihattar'], 77: ['sathattar'], 78: ['athhattar'], 79: ['unyaasi', 'unyasi', 'unasi'], 80: ['assee', 'assi'],
   81: ['ikyaasi', 'ikyasi'], 82: ['bayaasi', 'bayasi'], 83: ['tiraasi', 'tirasi'], 84: ['chauraasi', 'chaurasi'], 85: ['pachaasi', 'pachasi'],
   86: ['chhiyaasi', 'chhiyasi'], 87: ['sattaasi', 'sattasi'], 88: ['atthaasi', 'atthasi'], 89: ['nawaasi', 'nawasi'], 90: ['nabbe', 'navve'],
   91: ['ikyaanwe', 'ikyanwe', 'ikyanve'], 92: ['baanwe', 'banwe', 'banve'], 93: ['tiraanwe', 'tiranwe', 'tiranve'], 94: ['chauraanwe', 'chauranwe', 'chauranve'], 95: ['pachaanwe', 'pachanwe', 'pachanve'],
-  96: ['chhiyaanwe', 'chhiyanwe', 'chhiyanve'], 97: ['sattaanwe', 'sattanwe', 'sattanve'], 98: ['atthaanwe', 'atthanwe', 'atthanve'], 99: ['ninyaanwe', 'ninyanwe', 'ninyanve'], 100: ['sau', 'so'],
+  96: ['chhiyaanwe', 'chhiyanwe', 'chhiyanve'], 97: ['sattaanwe', 'sattanwe', 'sattanve'], 98: ['atthaanwe', 'atthanwe', 'atthanve'], 99: ['ninyaanwe', 'ninyanwe', 'ninyanve'], 100: ['sau'],
 };
 
 // Global consolidated lookup map
@@ -146,7 +146,6 @@ for (let i = 1; i <= 100; i++) {
 // 5. Multipliers
 addEntry('hundred', { multiplier: 100, language: 'en' });
 addEntry('sau', { multiplier: 100, language: 'hi-Latn' });
-addEntry('so', { multiplier: 100, language: 'hi-Latn' });
 addEntry('सौ', { multiplier: 100, language: 'hi-Deva' });
 
 addEntry('thousand', { multiplier: 1000, language: 'en' });

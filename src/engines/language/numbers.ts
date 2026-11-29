@@ -283,10 +283,10 @@ function parseSingleNumber(
       }
       coeff = new LanguageDecimal(val);
     }
-    // 5. Standalone "hundred" / "sau" / "सौ" ONLY at start of expression
-    else if (i === 0 && entry?.value === 100 && entry.multiplier === 100 && tokens.length === 1) {
-      coeff = new LanguageDecimal(100);
-      i++;
+    // 5. Standalone or leading "hundred" / "sau" / "सौ" (e.g. "hundred", "hundred thousand")
+    else if (i === 0 && entry?.value === 100 && entry.multiplier === 100) {
+      coeff = new LanguageDecimal(1);
+      // Do not increment i; let the multiplier block consume "hundred" and any following larger multiplier
     }
     // 6. Anything else (including bare multipliers without coefficient, or unrecognized words) is INVALID
     else {
@@ -306,13 +306,48 @@ function parseSingleNumber(
         groupMultiplier = nextEntry.multiplier;
         i++;
 
-        // Support "two hundred thousand" / "ek sau hazaar" (hundred immediately before thousand/lakh/crore)
+        // Support "two hundred thousand", "hundred thousand", "two hundred fifty thousand"
         if (groupMultiplier === 100 && i < tokens.length) {
           const afterHundred = lookupNumberWord(tokens[i]);
           if (afterHundred?.multiplier !== undefined && afterHundred.multiplier > 100) {
             coeff = coeff.times(100);
             groupMultiplier = afterHundred.multiplier;
             i++;
+          } else {
+            // Check for "<100 number> <larger multiplier>", e.g. "two hundred fifty thousand"
+            const subEntry = afterHundred;
+            let subVal: number | null = null;
+            let subConsumed = 0;
+
+            if (/^\d+$/.test(tokens[i]) && Number(tokens[i]) < 100) {
+              subVal = Number(tokens[i]);
+              subConsumed = 1;
+            } else if (subEntry?.value !== undefined && subEntry.multiplier === undefined) {
+              subVal = subEntry.value;
+              subConsumed = 1;
+              if (
+                subEntry.language === 'en' &&
+                subVal >= 20 &&
+                subVal <= 90 &&
+                subVal % 10 === 0 &&
+                i + 1 < tokens.length
+              ) {
+                const uEntry = lookupNumberWord(tokens[i + 1]);
+                if (uEntry?.language === 'en' && uEntry.value !== undefined && uEntry.value >= 1 && uEntry.value <= 9) {
+                  subVal += uEntry.value;
+                  subConsumed = 2;
+                }
+              }
+            }
+
+            if (subVal !== null && i + subConsumed < tokens.length) {
+              const afterSub = lookupNumberWord(tokens[i + subConsumed]);
+              if (afterSub?.multiplier !== undefined && afterSub.multiplier > 100) {
+                coeff = coeff.times(100).plus(subVal);
+                groupMultiplier = afterSub.multiplier;
+                i += subConsumed + 1;
+              }
+            }
           }
         }
       }

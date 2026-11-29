@@ -397,3 +397,64 @@ All defects identified in the project coordinator's Pass 2 architecture review o
    - Zero-width characters between digits (`10\u200B20`) are replaced with a space (`10 20`) instead of concatenating distinct numbers.
    - Replaced ASCII-only `\b` boundaries with Unicode-aware boundaries for Devanagari tokens and symbols.
 
+---
+
+## 9. Final Pass 2 Consolidated Corrections & Reducer Integration Contract
+
+### A. Targeted Corrections Applied (Post-`3f74cdc`)
+1. **Hierarchical Number Grammar (`src/engines/language/numbers.ts`):**
+   - Added support for leading `hundred`/`sau` (`hundred thousand` -> `100000`) and English intermediate hundreds (`two hundred fifty thousand` -> `250000`).
+   - Rejected malformed decimals (`.5 lakh`, `5. lakh`), `one point five lakh`, `ek do hazaar`, `5 6 hazaar`, `ten lakh crore`, and repeated multipliers without truncating or guessing.
+2. **Ambiguous Lexical Collisions (`src/engines/language/lexicon.ts`):**
+   - Removed colliding Romanized variants `no` (9), `so` (100), `che` (6), and `tera` (13) while preserving `nau`, `sau`, `chhe`, `terah`, and `do` (guarded against English `"I do"`).
+   - Added unambiguous variants for 63 (`tirsath`, `tirasath`), 67 (`sarsath`, `sadsath`), and 79 (`unyaasi`, `unyasi`, `unasi`).
+3. **Negation & Qualified Terms (`src/engines/language/terms.ts`):**
+   - Negated methods (`byaj pe byaj nahi`, `sadha byaj nahi`, `simple nahi compound`, `not simple interest`, `non compound`, `compound interest nahi`) are detected before zero-interest `"byaj nahi"` and never infer the opposite method.
+   - Added `zero percent` and `0 percent` to zero-interest extraction.
+   - Conflicting negated rates (`byaj nahi 2 percent`, `2 percent nahi 3 percent`) surface explicit ambiguity.
+4. **Unsupported Rate Intervals & Decimal/Negative Rate Guards (`src/engines/language/terms.ts`):**
+   - Removed `.` from leading `BOUNDARY_START` so `.5%` is rejected cleanly and never becomes `500 bps`.
+   - `-2%` is caught and rejected with `NEGATIVE_NOT_ALLOWED`.
+   - Unsupported rate intervals (`per week`, `per day`, `quarterly`, `every 3 months`, `per 6 months`) are consumed before duration detection, emit `UNSUPPORTED_RATE_PERIOD`, and never become `durationMonths` or `ratePeriod: 'missing'`.
+5. **Semantic Role Separation & Unsupported Fractional Modifiers (`src/engines/language/terms.ts`):**
+   - Checked both preceding and following role context (`10000 rupees interest 2000` -> `10000` principal; `10000 rupees and 12000 rupees repayment` -> `10000` principal).
+   - Added `per 100` to `saikda` patterns (`2 rs per 100 per month` -> 200 bps monthly, no principal).
+   - Included `paune`/`pauna`/`पौने`/`पौना` in numeric token boundary scans so `paune do lakh rupaye` fails safely instead of truncating to `do lakh`.
+6. **Duration & Calendar Context (`src/engines/language/terms.ts`):**
+   - Supported `2 years 3 months` (`27`), `one year and six months` (`18`), and `ek saal aur chhe mahine` (`18`).
+   - Required calendar context for ambiguous English words `may`, `march`, `june`, `august` (`you may proceed` -> no calendar error; `in may` -> `calendar_date`).
+7. **Consent & Contradiction Boundaries (`src/engines/language/types.ts`, `tests/language/regression-corpus.test.ts`):**
+   - Verified `haan, par byaj kam karo`, `haan, lekin mahine ka nahi saal ka`, `haan shayad, ruk jaiye`, `yes, but change the amount`, and `yes please explain` all return `unclear`.
+   - Removed unused `disbursementStatus` from `ExistingTerms`/`ContradictionItem`, cleanly delegating disbursement reconciliation to the Pass 3 reducer.
+
+### B. Conservative Reducer Integration Contract (For Pass 3)
+
+Before implementing the Pass 3 conversation reducer, all callers of `extractTerms`, `parseNumber`, `interpretConsent`, and `detectContradictions` MUST obey these invariants:
+
+1. **Provisional Candidates Only:** Extracted fields (`principalPaise`, `rateBps`, `ratePeriod`, `method`, `durationMonths`) are provisional candidates, never confirmed terms. Every field remains subject to structured user review before sealing.
+2. **Never Commit Ambiguous or Errored Fields:** If `result.ambiguities` contains an entry for a field, or `result.errors` contains an error for that field, the reducer MUST NOT commit that field and MUST prompt for clarification.
+3. **Never Bypass Unsupported Units:** If `result.unsupportedUnits.length > 0` or `result.errors` contains `UNSUPPORTED_RATE_PERIOD` / `UNSUPPORTED_PRECISION`, the reducer MUST reject the unsupported unit/interval and re-ask in supported units (never bypass via `expectedField` fallback).
+4. **Never Overwrite Existing Terms Silently:** Before applying any newly extracted candidate to an already-populated field, the reducer MUST call `detectContradictions(existing, extracted)`. If `hasContradiction` is `true`, both values are presented for explicit user choice.
+5. **Strict Consent Boundary:** `interpretConsent(utterance).intent === 'yes'` is only a candidate spoken affirmation; it never triggers sealing without completing the required hand-off, comprehension check, and full-terms confirmation steps.
+
+```typescript
+// Example Pass 3 Reducer Guard Pattern:
+const extracted = extractTerms(userInput, { expectedField });
+if (extracted.errors.length > 0 || extracted.ambiguities.length > 0 || extracted.unsupportedUnits.length > 0) {
+  return requestClarification(state, extracted);
+}
+const contradiction = detectContradictions(state.draftTerms, extracted);
+if (contradiction.hasContradiction) {
+  return promptContradictionResolution(state, contradiction.contradictions);
+}
+// Safe to stage provisional candidate for structured Review
+```
+
+### C. Final Pass 2 Verification Metrics
+- **Test Suites:** 16 passed (16)
+- **Total Tests:** **317 passed** (108 Pass 1 + 209 Pass 2)
+- **Typecheck:** `tsc --noEmit` exited 0 (0 errors)
+- **Production Build:** `vite build` succeeded (405ms)
+- **Statement Coverage:** **94.41%** overall (`finance`: 96.99%, `trust`: 93.66%, `language`: **94.51%**; 100% function coverage)
+
+

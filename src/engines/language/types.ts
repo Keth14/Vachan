@@ -96,11 +96,10 @@ export interface ExistingTerms {
   ratePeriod?: RatePeriod;
   method?: RateMethod;
   durationMonths?: number;
-  disbursementStatus?: 'received_in_full' | 'not_yet_received';
 }
 
 export interface ContradictionItem {
-  field: 'principalPaise' | 'rateBps' | 'ratePeriod' | 'method' | 'durationMonths' | 'disbursementStatus';
+  field: 'principalPaise' | 'rateBps' | 'ratePeriod' | 'method' | 'durationMonths';
   existingValue: any;
   proposedValue: any;
   reason: string;

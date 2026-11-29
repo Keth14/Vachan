@@ -1,10 +1,12 @@
 /**
  * Vachan Language Engine — Semantic Term Classification & Extraction
  * Strictly implements SPEC 8.2, 8.3 & Acceptance Criteria P1, P3, P4, P5, P6:
- * - Span-based extraction: rate, duration, and money spans do not cross-contaminate.
+ * - Span-based extraction: unsupported rate intervals, durations, rates, and money do not cross-contaminate.
  * - All-candidate detection: never uses first-match-wins; surfaces conflicting candidates as ambiguities.
+ * - Negation-aware: negated methods/rates never become affirmative or infer the opposite method.
+ * - Unsupported rate intervals (weekly, daily, quarterly, every N months) rejected without becoming durations or missing-period prompts.
  * - Strict principal bounds [₹100, ₹1,00,00,000] enforced on every extraction path.
- * - Distinguishes principal from interest charges and repayment amounts.
+ * - Distinguishes principal from interest charges and repayment amounts (preceding & following context).
  * - Exact Decimal arithmetic for year-to-month conversions; never rounds fractional months.
  * - Context fallback never overrides ambiguity, unsupported units, malformed grouping, or errors.
  */
@@ -12,6 +14,7 @@
 import Decimal from 'decimal.js';
 import { normalizeInput } from './normalize';
 import { parseNumber } from './numbers';
+import { lookupNumberWord } from './lexicon';
 import {
   ExpectedField,
   ExtractedTerms,
@@ -36,9 +39,9 @@ function isOverlapping(span: Span, consumed: Span[]): boolean {
   return consumed.some((c) => span.start < c.end && span.end > c.start);
 }
 
-// Unicode-aware phrase matching (supports Devanagari, Latin, symbols)
-const BOUNDARY_START = '(?:^|[\\s.,!?;:()"\'‘’“”])';
-const BOUNDARY_END = '(?=[\\s.,!?;:()"\'‘’“”]|$)';
+// Unicode-aware boundaries (supports Devanagari, Latin, symbols; excludes '.' so '.5%' is not split!)
+const BOUNDARY_START = '(?:^|[\\s,!?;:()"\'‘’“”])';
+const BOUNDARY_END = '(?=[\\s,!?;:()"\'‘’“”]|$)';
 
 function findAllPhraseMatches(text: string, phrase: string): Span[] {
   const esc = phrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -52,8 +55,30 @@ function findAllPhraseMatches(text: string, phrase: string): Span[] {
   return spans;
 }
 
+// Negated method phrases (must be checked BEFORE zero-interest "byaj nahi" and affirmative methods)
+const NEGATED_METHOD_PATTERNS = [
+  'byaj pe byaj nahi',
+  'sadha byaj nahi',
+  'not simple interest',
+  'not simple',
+  'simple interest nahi',
+  'simple nahi',
+  'non compound',
+  'non-compound',
+  'compound interest nahi',
+  'compound nahi',
+  'चक्रवृद्धि नहीं',
+  'साधारण ब्याज नहीं',
+];
+
 const ZERO_INTEREST_PATTERNS = [
   'zero interest',
+  'zero percent',
+  '0 percent',
+  'zero pratishat',
+  '0 pratishat',
+  '0 प्रतिशत',
+  'शून्य प्रतिशत',
   'byaj nahi',
   'bina byaj',
   'बिना ब्याज',
@@ -92,16 +117,29 @@ const RATE_PERIOD_YEAR_PATTERNS = [
   'हर साल',
 ];
 
+const UNSUPPORTED_RATE_INTERVAL_REGEX = new RegExp(
+  `${BOUNDARY_START}((?:per\\s+week|weekly|every\\s+week|har\\s+hafte|प्रति\\s+सप्ताह|per\\s+day|daily|every\\s+day|har\\s+din|rozana|प्रति\\s+दिन|quarterly|per\\s+quarter|every\\s+quarter|timahi|तिमाही|(?:every|per|har|हर)\\s+\\d+\\s+(?:months?|mahine|महीने)))${BOUNDARY_END}`,
+  'gi'
+);
+
 const UNSUPPORTED_DAYS_REGEX = new RegExp(
-  `${BOUNDARY_START}((?:\\d+|[a-z\\u0900-\\u097F]+)\\s*(?:days|din|दिन))${BOUNDARY_END}`,
+  `${BOUNDARY_START}((?:\\d+|[a-z\\u0900-\\u097F]+)\\s*(?:days?|din|दिन))${BOUNDARY_END}`,
   'gi'
 );
 const UNSUPPORTED_WEEKS_REGEX = new RegExp(
-  `${BOUNDARY_START}((?:\\d+|[a-z\\u0900-\\u097F]+)\\s*(?:weeks|hafte|हफ़्ते|हफ्ते))${BOUNDARY_END}`,
+  `${BOUNDARY_START}((?:\\d+|[a-z\\u0900-\\u097F]+)\\s*(?:weeks?|hafte|हफ़्ते|हफ्ते))${BOUNDARY_END}`,
   'gi'
 );
-const UNSUPPORTED_CALENDAR_REGEX = new RegExp(
-  `${BOUNDARY_START}((?:january|february|march|april|may|june|july|august|september|october|november|december|जनवरी|फ़रवरी|फरवरी|मार्च|अप्रैल|मई|जून|जुलाई|अगस्त|सितंबर|अक्टूबर|नवंबर|दिसंबर)(?:\\s+(?:mein|में))?)${BOUNDARY_END}`,
+
+// Unambiguous month names + Devanagari months
+const UNAMBIGUOUS_CALENDAR_REGEX = new RegExp(
+  `${BOUNDARY_START}((?:\\d{1,2}\\s+)?(?:january|february|april|july|september|october|november|december|जनवरी|फ़रवरी|फरवरी|मार्च|अप्रैल|मई|जून|जुलाई|अगस्त|सितंबर|अक्टूबर|नवंबर|दिसंबर)(?:\\s+\\d{4})?(?:\\s+(?:mein|me|में|ko|को))?)${BOUNDARY_END}`,
+  'gi'
+);
+
+// Context-qualified ambiguous English month names (may, march, june, august)
+const CONTEXT_CALENDAR_REGEX = new RegExp(
+  `${BOUNDARY_START}((?:(?:in|on|by|until|till|before|after|\\d{1,2})\\s+(?:may|march|june|august)(?:\\s+\\d{4})?)|(?:(?:may|march|june|august)\\s+(?:\\d{1,2}|\\d{4}|mein|me|में|ko|को)))${BOUNDARY_END}`,
   'gi'
 );
 
@@ -133,37 +171,75 @@ export function extractTerms(
 
   const consumedSpans: Span[] = [];
 
-  // 1. Detect ALL unsupported duration units (days, weeks, calendar dates)
+  // 1. Detect unsupported rate intervals FIRST (so "every 3 months" or "per 6 months" is not misread as duration!)
+  let hasUnsupportedRateInterval = false;
+  UNSUPPORTED_RATE_INTERVAL_REGEX.lastIndex = 0;
+  let intervalMatch: RegExpExecArray | null;
+  while ((intervalMatch = UNSUPPORTED_RATE_INTERVAL_REGEX.exec(text)) !== null) {
+    const start = intervalMatch.index + (intervalMatch[0].length - intervalMatch[1].length);
+    const span = { start, end: start + intervalMatch[1].length };
+    consumedSpans.push(span);
+    hasUnsupportedRateInterval = true;
+    result.errors.push({
+      code: 'UNSUPPORTED_RATE_PERIOD',
+      message: `Unsupported interest rate interval "${intervalMatch[1].trim()}". Please express the rate per month or per year.`,
+      field: 'ratePeriod',
+    });
+  }
+
+  // 2. Detect negated methods FIRST (so "byaj pe byaj nahi" is not matched as "byaj nahi" zero interest!)
+  let hasNegatedMethod = false;
+  for (const p of NEGATED_METHOD_PATTERNS) {
+    for (const span of findAllPhraseMatches(text, p)) {
+      if (!isOverlapping(span, consumedSpans)) {
+        consumedSpans.push(span);
+        hasNegatedMethod = true;
+      }
+    }
+  }
+
+  // 3. Detect ALL unsupported duration units (days, weeks, calendar dates)
   detectUnsupportedUnits(text, result, consumedSpans);
 
-  // 2. Detect ALL Duration spans FIRST (so "six mahine" is owned by duration, not ratePeriod)
+  // 4. Detect ALL Duration spans (before ratePeriod so "six mahine" is owned by duration)
   const durationCandidates: number[] = [];
   detectDurations(text, result, consumedSpans, durationCandidates);
 
-  // 3. Detect ALL Rate & Rate-Period spans (consuming saikda/rupaye inside rate spans!)
+  // 5. Detect ALL Rate & Rate-Period spans (consuming saikda/rupaye inside rate spans!)
   const rateCandidates: number[] = [];
   let hasZeroInterest = false;
-  detectRates(text, result, consumedSpans, rateCandidates, (isZero) => {
+  detectRates(text, result, consumedSpans, rateCandidates, hasUnsupportedRateInterval, (isZero) => {
     hasZeroInterest = isZero;
   });
 
-  // 4. Detect ALL Interest Method candidates
+  // 6. Detect ALL Interest Method candidates
   const methodCandidates = new Set<RateMethod>();
   if (hasZeroInterest && rateCandidates.length === 1 && rateCandidates[0] === 0) {
     methodCandidates.add('none');
   }
   for (const p of METHOD_SIMPLE_PATTERNS) {
-    if (findAllPhraseMatches(text, p).length > 0) {
-      methodCandidates.add('simple');
+    for (const span of findAllPhraseMatches(text, p)) {
+      if (!isOverlapping(span, consumedSpans)) {
+        methodCandidates.add('simple');
+      }
     }
   }
   for (const p of METHOD_COMPOUND_PATTERNS) {
-    if (findAllPhraseMatches(text, p).length > 0) {
-      methodCandidates.add('compound_monthly');
+    for (const span of findAllPhraseMatches(text, p)) {
+      if (!isOverlapping(span, consumedSpans)) {
+        methodCandidates.add('compound_monthly');
+      }
     }
   }
 
-  if (methodCandidates.size > 1) {
+  if (hasNegatedMethod) {
+    result.method = undefined;
+    result.errors.push({
+      code: 'AMBIGUOUS_METHOD',
+      message: 'Negated interest method requires explicit clarification (simple or compound monthly)',
+      field: 'method',
+    });
+  } else if (methodCandidates.size > 1) {
     result.ambiguities.push({
       field: 'method',
       candidates: Array.from(methodCandidates),
@@ -174,7 +250,7 @@ export function extractTerms(
     result.method = Array.from(methodCandidates)[0];
   }
 
-  // 5. Resolve Duration candidates
+  // 7. Resolve Duration candidates
   const uniqueDurations = Array.from(new Set(durationCandidates));
   if (uniqueDurations.length > 1) {
     result.ambiguities.push({
@@ -191,10 +267,10 @@ export function extractTerms(
     result.durationMonths = uniqueDurations[0];
   }
 
-  // 6. Detect ALL Money / Principal candidates on remaining unconsumed spans
+  // 8. Detect ALL Money / Principal candidates on remaining unconsumed spans
   detectMoney(text, result, consumedSpans);
 
-  // 7. Context fallback (ONLY if no ambiguity, no unsupported units, and no errors)
+  // 9. Context fallback (ONLY if no ambiguity, no unsupported units, and no errors)
   const hasBlockingIssues =
     result.ambiguities.length > 0 ||
     result.unsupportedUnits.length > 0 ||
@@ -203,7 +279,6 @@ export function extractTerms(
   if (options?.expectedField && !hasBlockingIssues) {
     applyContextFallback(text, result, options.expectedField);
   } else if (!options?.expectedField && !hasBlockingIssues) {
-    // If no expected field and nothing was extracted, check for bare unclassified numbers
     if (
       result.principalPaise === undefined &&
       result.rateBps === undefined &&
@@ -239,21 +314,36 @@ function detectUnsupportedUnits(
   UNSUPPORTED_DAYS_REGEX.lastIndex = 0;
   while ((m = UNSUPPORTED_DAYS_REGEX.exec(text)) !== null) {
     const start = m.index + (m[0].length - m[1].length);
-    consumedSpans.push({ start, end: start + m[1].length });
+    const span = { start, end: start + m[1].length };
+    if (isOverlapping(span, consumedSpans)) continue;
+    consumedSpans.push(span);
     result.unsupportedUnits.push({ unit: 'days', raw: m[1].trim() });
   }
 
   UNSUPPORTED_WEEKS_REGEX.lastIndex = 0;
   while ((m = UNSUPPORTED_WEEKS_REGEX.exec(text)) !== null) {
     const start = m.index + (m[0].length - m[1].length);
-    consumedSpans.push({ start, end: start + m[1].length });
+    const span = { start, end: start + m[1].length };
+    if (isOverlapping(span, consumedSpans)) continue;
+    consumedSpans.push(span);
     result.unsupportedUnits.push({ unit: 'weeks', raw: m[1].trim() });
   }
 
-  UNSUPPORTED_CALENDAR_REGEX.lastIndex = 0;
-  while ((m = UNSUPPORTED_CALENDAR_REGEX.exec(text)) !== null) {
+  UNAMBIGUOUS_CALENDAR_REGEX.lastIndex = 0;
+  while ((m = UNAMBIGUOUS_CALENDAR_REGEX.exec(text)) !== null) {
     const start = m.index + (m[0].length - m[1].length);
-    consumedSpans.push({ start, end: start + m[1].length });
+    const span = { start, end: start + m[1].length };
+    if (isOverlapping(span, consumedSpans)) continue;
+    consumedSpans.push(span);
+    result.unsupportedUnits.push({ unit: 'calendar_date', raw: m[1].trim() });
+  }
+
+  CONTEXT_CALENDAR_REGEX.lastIndex = 0;
+  while ((m = CONTEXT_CALENDAR_REGEX.exec(text)) !== null) {
+    const start = m.index + (m[0].length - m[1].length);
+    const span = { start, end: start + m[1].length };
+    if (isOverlapping(span, consumedSpans)) continue;
+    consumedSpans.push(span);
     result.unsupportedUnits.push({ unit: 'calendar_date', raw: m[1].trim() });
   }
 }
@@ -264,9 +354,9 @@ function detectDurations(
   consumedSpans: Span[],
   durationCandidates: number[]
 ): void {
-  // 1. Combined year + month: "ek saal chhe mahine"
+  // 1. Combined year + month: "2 years 3 months", "one year and six months", "ek saal aur chhe mahine"
   const comboRegex = new RegExp(
-    `${BOUNDARY_START}(([a-z\\u0900-\\u097F]+|\\d+)\\s*(?:saal|year|साल|वर्ष)\\s+([a-z\\u0900-\\u097F]+|\\d+)\\s*(?:mahina|mahine|month|months|महीने|महीना))${BOUNDARY_END}`,
+    `${BOUNDARY_START}(([a-z\\u0900-\\u097F]+|\\d+)\\s*(?:saal|years?|साल|वर्ष)(?:\\s+(?:and|aur|और))?\\s+([a-z\\u0900-\\u097F]+|\\d+)\\s*(?:mahina|mahine|months?|महीने|महीना))${BOUNDARY_END}`,
     'gi'
   );
   let m: RegExpExecArray | null;
@@ -300,7 +390,7 @@ function detectDurations(
 
   // 2. Months phrases: "(for) N months / mahine"
   const monthsRegex = new RegExp(
-    `${BOUNDARY_START}((?:for\\s+)?([a-z\\u0900-\\u097F]+|\\d+(?:\\.\\d+)?)\\s+(?:months?|mahina|mahine|महीने|महीना))${BOUNDARY_END}`,
+    `${BOUNDARY_START}((?:for\\s+)?([a-z\\u0900-\\u097F]+|-?\\d*(?:\\.\\d+)?)\\s+(?:months?|mahina|mahine|महीने|महीना))${BOUNDARY_END}`,
     'gi'
   );
   while ((m = monthsRegex.exec(text)) !== null) {
@@ -310,19 +400,21 @@ function detectDurations(
 
     const token = m[2].trim().toLowerCase();
     if (token === 'per' || token === 'har' || token === 'प्रति' || token === 'prati') {
-      continue; // Belongs to rate period ("per month" / "har mahine")
+      continue;
     }
 
     const parsed = parseNumber(token);
     if (parsed.status === 'valid') {
       const dec = new TermsDecimal(parsed.value);
       if (!dec.isInteger()) {
+        consumedSpans.push(span);
         result.errors.push({
           code: 'UNSUPPORTED_PRECISION',
           message: 'Fractional months are not supported',
           field: 'durationMonths',
         });
       } else if (dec.lt(1) || dec.gt(120)) {
+        consumedSpans.push(span);
         result.errors.push({
           code: 'OUT_OF_RANGE',
           message: 'Duration must be between 1 and 120 months',
@@ -337,7 +429,7 @@ function detectDurations(
 
   // 3. Years phrases: "N saal / years" (EXACT integer check, no rounding!)
   const yearsRegex = new RegExp(
-    `${BOUNDARY_START}(([a-z\\u0900-\\u097F]+|\\d+(?:\\.\\d+)?)\\s*(?:saal|years?|साल|वर्ष))${BOUNDARY_END}`,
+    `${BOUNDARY_START}(([a-z\\u0900-\\u097F]+|-?\\d*(?:\\.\\d+)?)\\s*(?:saal|years?|साल|वर्ष))${BOUNDARY_END}`,
     'gi'
   );
   while ((m = yearsRegex.exec(text)) !== null) {
@@ -347,7 +439,7 @@ function detectDurations(
 
     const token = m[2].trim().toLowerCase();
     if (token === 'per' || token === 'har' || token === 'प्रति' || token === 'prati') {
-      continue; // Belongs to rate period ("per year" / "har saal")
+      continue;
     }
 
     const parsed = parseNumber(token);
@@ -380,6 +472,7 @@ function detectRates(
   result: ExtractedTerms,
   consumedSpans: Span[],
   rateCandidates: number[],
+  hasUnsupportedRateInterval: boolean,
   setZeroInterest: (val: boolean) => void
 ): void {
   // 1. Check for Zero Interest phrases
@@ -394,8 +487,12 @@ function detectRates(
     }
   }
 
-  // 2. Check for Percent rate expressions globally: e.g. "2%", "3%", "1.75%", "dedh percent", "1.755 percent"
-  const percentRegex = /(?:^|[\s.,!?;:()])((?:[0-9]+(?:\.[0-9]+)?|[a-z\u0900-\u097F]+(?:\s+[a-z\u0900-\u097F]+)?)\s*(?:%|percent\b|pratishat\b|प्रतिशत))(?=[\s.,!?;:()]|$)/gi;
+  // 2. Check for Percent rate expressions globally: e.g. "2%", ".5%", "-2%", "1.75%", "dedh percent"
+  // Note: BOUNDARY_START does NOT contain '.' so '.5%' captures '.5' cleanly and never becomes '5%'!
+  const percentRegex = new RegExp(
+    `${BOUNDARY_START}((?:-?(?:\\.\\d+|\\d+(?:\\.\\d+)?)|[a-z\\u0900-\\u097F]+(?:\\s+[a-z\\u0900-\\u097F]+)?)\\s*(?:%|percent\\b|pratishat\\b|प्रतिशत))${BOUNDARY_END}`,
+    'gi'
+  );
   let m: RegExpExecArray | null;
 
   while ((m = percentRegex.exec(text)) !== null) {
@@ -404,10 +501,11 @@ function detectRates(
     const span = { start, end: start + fullPhrase.length };
     if (isOverlapping(span, consumedSpans)) continue;
 
-    // Extract the numeric prefix before %, percent, pratishat
     const numStr = fullPhrase.replace(/\s*(?:%|percent|pratishat|प्रतिशत)$/i, '').trim();
-    // Skip if numStr is "0" and we already matched "0%" as zero interest
-    if (numStr === '0' && rateCandidates.includes(0)) continue;
+    if ((numStr === '0' || numStr === 'zero' || numStr === 'शून्य') && rateCandidates.includes(0)) {
+      consumedSpans.push(span);
+      continue;
+    }
 
     const numRes = parseNumber(numStr);
     if (numRes.status === 'valid') {
@@ -444,9 +542,11 @@ function detectRates(
     }
   }
 
-  // 3. Check for Saikda / Per-Hundred rate expressions globally
-  // Consumes the "rupaye/rupees" inside the saikda phrase so Money won't re-extract it!
-  const saikdaRegex = /(?:^|[\s.,!?;:()])((?:[0-9]+(?:\.[0-9]+)?|[a-z\u0900-\u097F]+(?:\s+[a-z\u0900-\u097F]+)?)\s*(?:rupaye|rupees|रुपये|रुपए)?\s*(?:saikda|sainkda|sekda|सैकड़ा|per hundred|sau pe|सौ पे))(?=[\s.,!?;:()]|$)/gi;
+  // 3. Check for Saikda / Per-Hundred / "rs per 100" rate expressions globally
+  const saikdaRegex = new RegExp(
+    `${BOUNDARY_START}((?:-?(?:\\.\\d+|\\d+(?:\\.\\d+)?)|[a-z\\u0900-\\u097F]+(?:\\s+[a-z\\u0900-\\u097F]+)?)\\s*(?:rupaye|rupees|rs\\.?|रुपये|रुपए)?\\s*(?:saikda|sainkda|sekda|सैकड़ा|per hundred|per 100|sau pe|सौ पे))${BOUNDARY_END}`,
+    'gi'
+  );
   while ((m = saikdaRegex.exec(text)) !== null) {
     const fullPhrase = m[1];
     const start = m.index + (m[0].length - fullPhrase.length);
@@ -454,7 +554,7 @@ function detectRates(
     if (isOverlapping(span, consumedSpans)) continue;
 
     const numStr = fullPhrase
-      .replace(/\s*(?:rupaye|rupees|रुपये|रुपए)?\s*(?:saikda|sainkda|sekda|सैकड़ा|per hundred|sau pe|सौ पे)$/i, '')
+      .replace(/\s*(?:rupaye|rupees|rs\.?|रुपये|रुपए)?\s*(?:saikda|sainkda|sekda|सैकड़ा|per hundred|per 100|sau pe|सौ पे)$/i, '')
       .trim();
 
     const numRes = parseNumber(numStr);
@@ -488,7 +588,7 @@ function detectRates(
     }
   }
 
-  // 4. Collect Rate Period candidates ONLY from unconsumed spans (never from duration spans!)
+  // 4. Collect Rate Period candidates ONLY from unconsumed spans
   const periodCandidates = new Set<'month' | 'year'>();
   for (const p of RATE_PERIOD_MONTH_PATTERNS) {
     for (const span of findAllPhraseMatches(text, p)) {
@@ -526,6 +626,9 @@ function detectRates(
 
     if (rate === 0) {
       result.ratePeriod = 'none';
+    } else if (hasUnsupportedRateInterval) {
+      // Do NOT invite missing-period reinterpretation when an unsupported interval was stated!
+      result.ratePeriod = undefined;
     } else if (periodCandidates.size > 1) {
       result.ambiguities.push({
         field: 'ratePeriod',
@@ -547,6 +650,20 @@ function detectRates(
   }
 }
 
+function isNumericToken(tok: string, prevTok?: string): boolean {
+  if (!tok) return false;
+  if (/^-?\d*(?:\.\d+)?$/.test(tok) && tok !== '-' && tok !== '.') return true;
+  if (tok === 'ya' || tok === 'or' || tok === 'या') return true;
+  // Include unsupported fractional modifiers so they are NOT silently truncated off the front of a number!
+  if (tok === 'paune' || tok === 'pauna' || tok === 'पौने' || tok === 'पौना') return true;
+  // Guard English "I do" / "you do" / "we do" / "they do"
+  if (tok === 'do' && (prevTok === 'i' || prevTok === 'you' || prevTok === 'we' || prevTok === 'they')) {
+    return false;
+  }
+  const entry = lookupNumberWord(tok);
+  return entry !== undefined;
+}
+
 function detectMoney(
   text: string,
   result: ExtractedTerms,
@@ -554,16 +671,21 @@ function detectMoney(
 ): void {
   const principalCandidates: number[] = [];
 
-  // Helper to check if money span is preceded by non-principal role (interest or repayment)
-  const isNonPrincipalRole = (spanStart: number): boolean => {
+  // Check both preceding AND following context for non-principal roles (interest or repayment)
+  const isNonPrincipalRole = (spanStart: number, spanEnd: number): boolean => {
     const preceding = text.slice(Math.max(0, spanStart - 25), spanStart).trim().toLowerCase();
-    return /\b(interest|byaj|ब्याज|repay|repayment|return|total|wapas|वापस|लौटाना)\s*$/.test(preceding);
+    const following = text.slice(spanEnd, Math.min(text.length, spanEnd + 25)).trim().toLowerCase();
+
+    const preMatch = /(?:^|\s)(?:interest|byaj|ब्याज|repay|repayment|return|total|wapas|वापस|वापसी|लौटाना)$/.test(preceding);
+    // Only treat a following role word as modifying this money span if it is NOT immediately followed by another number
+    // (e.g. "12000 rupees repayment" -> repayment modifies 12000; "10000 rupees interest 2000" -> interest modifies 2000!)
+    const postMatch = /^(?:interest|byaj|ब्याज|repay|repayment|return|wapas|वापस|वापसी|लौटाना)(?:\s*$|\s+(?!\d|[a-z\u0900-\u097F]*\d))/.test(following);
+    return preMatch || postMatch;
   };
 
-  // Helper to process a matched numeric string for principal
   const processPrincipalMatch = (moneyStr: string, span: Span) => {
     if (isOverlapping(span, consumedSpans)) return;
-    if (isNonPrincipalRole(span.start)) {
+    if (isNonPrincipalRole(span.start, span.end)) {
       consumedSpans.push(span);
       return;
     }
@@ -585,9 +707,8 @@ function detectMoney(
     }
   };
 
-  // Pattern 1: Currency prefix (₹10000, Rs. 1,00,000, INR 50000, ₹-10000)
-  // Also handles disjunctive prefixes like "₹10000 or ₹20000" by matching each ₹ token!
-  const prefixRegex = /((?:[₹]+|rs\.?|inr)\s*-?[0-9\s,.\-a-z\u0900-\u097F]+?)(?=(?:\s+(?:ya|or|या|percent|%|saikda|per|for|simple|compound|byaj|saal|mahine|months?)|[.,;!?]+(?:\s|$)|$))/gi;
+  // Pattern 1: Currency prefix (₹10000, Rs 10000, Rs. 1,00,000, INR 50000, ₹-10000)
+  const prefixRegex = /((?:[₹]+|rs\.?|inr)\s*-?[0-9\s,.\-a-z\u0900-\u097F]+?)(?=(?:\s+(?:ya|or|या|rs\.?|₹|inr|percent|%|saikda|per|for|simple|compound|byaj|saal|mahine|months?)|[.,;!?]+(?:\s|$)|$))/gi;
   let m: RegExpExecArray | null;
   while ((m = prefixRegex.exec(text)) !== null) {
     const span = { start: m.index, end: m.index + m[1].length };
@@ -598,14 +719,38 @@ function detectMoney(
     }
   }
 
-  // Pattern 2: Currency suffix ("50 hazaar rupaye", "das ya bees hazaar rupaye", "5 rupees")
-  const suffixRegex = /(-?[0-9\s,.\-a-z\u0900-\u097F]+?)\s*(?:rupaye|rupees|rupee|रुपये|रुपए|रुपया)(?=[\s.,!?;:()]|$)/gi;
-  while ((m = suffixRegex.exec(text)) !== null) {
-    const span = { start: m.index, end: m.index + m[0].length };
-    if (isOverlapping(span, consumedSpans)) continue;
-    const rawNum = m[1].trim();
-    if (rawNum) {
-      processPrincipalMatch(rawNum, span);
+  // Pattern 2: Currency suffix ("50 hazaar rupaye", "पचास हज़ार रुपये", "das ya bees hazaar rupaye", "5 rupees")
+  // Extract strictly backward-contiguous numeric tokens before the currency marker
+  const suffixMarkerRegex = new RegExp(
+    `${BOUNDARY_START}(rupaye|rupees|rupee|रुपये|रुपए|रुपया)${BOUNDARY_END}`,
+    'gi'
+  );
+  while ((m = suffixMarkerRegex.exec(text)) !== null) {
+    const markerStart = m.index + (m[0].length - m[1].length);
+    const markerEnd = markerStart + m[1].length;
+    if (isOverlapping({ start: markerStart, end: markerEnd }, consumedSpans)) continue;
+
+    // Walk backward from markerStart to collect contiguous numeric tokens
+    const prefixSlice = text.slice(0, markerStart);
+    const collected: string[] = [];
+
+    // Token walk backwards
+    const words = prefixSlice.trimEnd().split(' ');
+    for (let idx = words.length - 1; idx >= 0; idx--) {
+      const w = words[idx].replace(/^[.,!?;:()"'‘’“”]+|[.,!?;:()"'‘’“”]+$/g, '');
+      const prevW = idx > 0 ? words[idx - 1].replace(/^[.,!?;:()"'‘’“”]+|[.,!?;:()"'‘’“”]+$/g, '') : undefined;
+      if (isNumericToken(w, prevW)) {
+        collected.unshift(w);
+      } else {
+        break;
+      }
+    }
+
+    if (collected.length > 0) {
+      const numPhrase = collected.join(' ');
+      const spanStart = prefixSlice.lastIndexOf(collected[0]);
+      const span = { start: Math.max(0, spanStart), end: markerEnd };
+      processPrincipalMatch(numPhrase, span);
     }
   }
 
