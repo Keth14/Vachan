@@ -6,6 +6,7 @@ import {
   type VoiceUnavailableReason,
 } from './capabilities';
 import type { ClarifyField, ConversationStep } from '../conversation/types';
+import { RecordedInput, canRecordSpeech, type TranscribeAudio } from './recordedInput';
 
 export type VoiceOrbState =
   | 'idle'
@@ -58,6 +59,9 @@ export class VoiceController {
   private missingVoiceNotified = new Set<string>();
   private disposed = false;
   private muted = false;
+  private recorded?:RecordedInput;
+  private drainResolve?:()=>void;
+  private draining=false;
 
   constructor(options: VoiceControllerOptions) {
     this.win = options.win ?? (typeof window !== 'undefined' ? window : undefined);
@@ -71,6 +75,36 @@ export class VoiceController {
     }
   }
 
+  enableRecordedInput(transcribe:TranscribeAudio):boolean{
+    if(!canRecordSpeech(this.win)||!this.capabilities.isSecureOrigin)return false;
+    this.invalidateContext();
+    this.recorded=new RecordedInput(this.win,transcribe,{
+      onState:(state,error)=>this.setState(state,error),
+      onResult:(text,context)=>this.callbacks.onFinalTranscript(text,context),
+      onEnded:()=>this.setState('idle')
+    });
+    this.capabilities={...this.capabilities,canUseRecognition:true,unavailableReason:undefined,isFirefox:false};
+    this.setState('idle');
+    return true;
+  }
+  usesRecordedInput():boolean{return Boolean(this.recorded);}
+  disableRecordedInput():void{
+    this.recorded?.cancel();this.recorded=undefined;
+    this.capabilities=detectVoiceCapabilities(this.win);
+    this.setState(this.capabilities.canUseRecognition?'idle':'unavailable');
+  }
+  async finishListening():Promise<boolean>{
+    if(this.recorded)return this.recorded.finish();
+    const rec=this.activeRecognition;
+    if(!rec)return true;
+    this.draining=true;
+    return new Promise(resolve=>{
+      let timer:ReturnType<typeof setTimeout>;
+      const done=()=>{clearTimeout(timer);this.draining=false;this.drainResolve=undefined;this.abortRecognitionOnly();this.setState('idle');resolve(true);};
+      this.drainResolve=done;timer=setTimeout(done,800);
+      try{rec.stop?.();}catch{done();}
+    });
+  }
   getCapabilities(): VoiceCapabilities {
     return this.capabilities;
   }
@@ -162,6 +196,8 @@ export class VoiceController {
   invalidateContext(): void {
     this.generationToken++;
     this.activeContext = null;
+    this.recorded?.cancel();
+    if(this.draining){this.draining=false;const finish=this.drainResolve;this.drainResolve=undefined;finish?.();}
     this.abortRecognitionOnly();
     this.cancelSynthesisOnly();
     this.clearTimers();
@@ -224,6 +260,13 @@ export class VoiceController {
       return;
     }
 
+    if(this.recorded){
+      this.generationToken++;
+      this.abortRecognitionOnly();this.cancelSynthesisOnly();
+      this.activeContext={...context};
+      void this.recorded.start(context,Boolean(options?.continuous),options?.onEndedUnexpectedly);
+      return;
+    }
     const RecCtor = getSpeechRecognitionConstructor(this.win);
     if (!RecCtor) {
       this.setState('unavailable');
@@ -325,6 +368,7 @@ export class VoiceController {
       rec.onerror = (event: any) => {
         if (isStale()) return;
         this.abortRecognitionOnly();
+        if(this.draining){this.drainResolve?.();return;}
         const errCode = event?.error ?? 'unknown';
 
         if (errCode === 'not-allowed' || errCode === 'service-not-allowed') {
@@ -366,6 +410,7 @@ export class VoiceController {
       rec.onend = () => {
         if (isStale()) return;
         this.abortRecognitionOnly();
+        if(this.draining){this.drainResolve?.();return;}
         if (isContinuous && restartsUsed < maxRestarts && this.state === 'listening') {
           restartsUsed++;
           launchAttempt();
@@ -410,6 +455,7 @@ export class VoiceController {
   }
 
   stopListening(): void {
+    if(this.recorded){void this.recorded.finish();return;}
     if (this.state !== 'listening') return;
     this.generationToken++;
     try {
@@ -432,7 +478,8 @@ export class VoiceController {
   ): void {
     if (this.disposed || !text.trim()) return;
 
-    // Mutual exclusion: abort any active recognition before speaking
+    // Mutual exclusion: release any active microphone before speaking.
+    this.recorded?.cancel();
     this.generationToken++;
     const myToken = this.generationToken;
     this.abortRecognitionOnly();

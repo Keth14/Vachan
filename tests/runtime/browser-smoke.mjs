@@ -1,0 +1,41 @@
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {chromium} from 'playwright';
+const origin=process.env.VACHAN_TEST_URL||'http://localhost:3000';
+const audio='/tmp/vachan-conversation.wav';
+const wav=await readFile(audio);
+const response=await fetch(origin+'/api/speech/transcribe',{method:'POST',headers:{'Content-Type':'audio/wav'},body:wav,signal:AbortSignal.timeout(115000)});
+assert.equal(response.status,200,await response.clone().text());
+console.log('Actual ASR result:',await response.json());
+const browser=await chromium.launch({headless:true,args:['--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream','--use-file-for-fake-audio-capture='+audio+'%noloop']});
+try{
+  const context=await browser.newContext({viewport:{width:360,height:800},permissions:['microphone']});
+  const page=await context.newPage();
+  const errors=[];page.on('pageerror',e=>errors.push(e.message));
+  await page.goto(origin);
+  await page.getByRole('button',{name:'Start a conversation'}).click();
+  await page.getByRole('button',{name:/mute voice/i}).click();
+  await page.getByText('Borrower agrees',{exact:true}).click();
+  await page.getByText('Lender agrees',{exact:true}).click();
+  await page.getByText('Listening...',{exact:true}).waitFor({timeout:15000});
+  // Give the actual synthetic conversation time to traverse the browser microphone stream.
+  await page.waitForTimeout(22000);
+  await page.getByText('Done talking →',{exact:true}).click();
+  await page.getByRole('button',{name:'Yes, correct →'}).waitFor({timeout:180000});
+  const text=await page.locator('main').innerText();
+  console.log(text);
+  assert.match(text,/2,200/);
+  assert.match(text,/Ram/i);assert.match(text,/Krishna/i);
+  assert.equal(await page.locator('main input').count(),0);
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true);
+  await page.getByRole('button',{name:'Yes, correct →'}).click();
+  await page.getByText('I am Krishna',{exact:true}).click();
+  await page.getByText('Skip',{exact:true}).click();
+  await page.getByText('Agree',{exact:true}).click();
+  await page.getByText('I am Ram',{exact:true}).click();
+  await page.getByText('Agree',{exact:true}).click();
+  await page.getByText('Your agreement record is sealed',{exact:true}).waitFor();
+  assert.match(await page.locator('main').innerText(),/2,200/);
+  assert.deepEqual(errors,[]);
+  console.log('Actual Chrome microphone-stream-to-sealed-record acceptance passed (synthetic audio; tap confirmations).');
+}finally{await browser.close();}
