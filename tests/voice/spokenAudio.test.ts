@@ -59,8 +59,8 @@ describe('Spoken prompt fallback',()=>{
     expect(f.ctrl.getState()).toBe('unavailable');f.ctrl.dispose();
   });
   it('drains the last browser recognition event before interpreting the discussion',async()=>{
-    const f=setup();let rec:any;
-    f.win.SpeechRecognition=class{onresult:any;onend:any;constructor(){rec=this;}start(){}abort(){}stop(){this.onresult?.({resultIndex:0,results:[{isFinal:true,0:{transcript:'final words'}}]});this.onend?.();}};
+    const f=setup();
+    f.win.SpeechRecognition=class{onresult:any;onend:any;start(){}abort(){}stop(){this.onresult?.({resultIndex:0,results:[{isFinal:true,0:{transcript:'final words'}}]});this.onend?.();}};
     f.ctrl.startListening(context,{continuous:true});
     expect(await f.ctrl.finishListening()).toBe(true);
     expect(f.callbacks.onFinalTranscript).toHaveBeenCalledWith('final words',context);f.ctrl.dispose();
