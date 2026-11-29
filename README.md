@@ -193,3 +193,16 @@ Bundled fonts (`Noto Sans`, `Noto Sans Devanagari`) are licensed under the SIL O
 - Accessible from **2. Experience Vachan** on the Home screen or directly via `/?demo=1`.
 - Allows customizing Lender, Borrower, Principal, Rate (including `0%` zero-interest), and Duration, then drives the **real** `conversationReducer`, `extractTerms`, `calculateFinance`, and ECDSA P-256 `sealAgreement` pipeline (`mode: 'demo'`).
 - Sealed demo records carry `mode: 'demo'` and display **Simulated / Demo record** in both the sealed view and the independent verifier.
+
+---
+
+## 10. Pass 5: Integration Hardening, Visual Polish, Accessibility & Dark Theme
+
+- **Part A Hardening:**
+  - Centralized rate/period/method invariant normalization (`normalizeRateTermInvariants`) in `src/engines/conversation/reducer.ts` so resolving a `0%` → positive rate conflict clears incompatible `'none'` values and routes to `CLARIFY` instead of throwing `FinanceValidationError`.
+  - Hardened `SEALING_SUCCEEDED` to independently run `verifyPackage()`, verify `mode`, `activeAgreementId`, `parties`, finalized `confirmations`, and `sealingAttempt`.
+  - Synchronized `reviewSnapshot.revision` on `RETURN_TO_REVIEW_FROM_REJECTED` and added a top-level recovery [`ErrorBoundary`](file:///C:/Users/vaans/Downloads/Vachan%20Prop/src/components/ErrorBoundary.tsx) that preserves downloaded files and never fabricates sealing status.
+- **Visual Design & Dark Theme (SPEC 14 & 15):**
+  - Removed development-stage badges from the public Home screen.
+  - Added automatic `prefers-color-scheme: dark` theme in [`src/design-system/tokens.css`](./src/design-system/tokens.css) (`#121D17` canvas, `#1B2B23` surface, `#EDE9DD` ink, `#93D2B5` primary, decorative `#C38D54` accent).
+  - Calm `350ms` transitions, breathing voice orb states, `>= 18px` base typography, `>= 44x44px` touch targets, and `prefers-reduced-motion` support.

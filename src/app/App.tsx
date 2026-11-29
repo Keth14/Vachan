@@ -4,6 +4,7 @@ import { HomeScreen, type ScreenId } from '../components/HomeScreen';
 import { AgreementFlow } from '../components/agreement/AgreementFlow';
 import { DemoFlow } from '../components/demo/DemoFlow';
 import { VerifyScreen } from '../components/VerifyScreen';
+import { ErrorBoundary } from '../components/ErrorBoundary';
 import {
   loadValidDraft,
   clearDraft,
@@ -70,41 +71,43 @@ export const App: React.FC = () => {
         onLanguageChange={(lang) => setLanguage(lang)}
       />
 
-      {currentScreen === 'home' && (
-        <HomeScreen
-          language={language}
-          onNavigate={handleNavigate}
-          pendingDraft={pendingDraft}
-          onResumeDraft={handleResumeDraft}
-          onDiscardDraft={handleDiscardDraft}
-        />
-      )}
+      <ErrorBoundary onReset={() => handleNavigate('home')}>
+        {currentScreen === 'home' && (
+          <HomeScreen
+            language={language}
+            onNavigate={handleNavigate}
+            pendingDraft={pendingDraft}
+            onResumeDraft={handleResumeDraft}
+            onDiscardDraft={handleDiscardDraft}
+          />
+        )}
 
-      {currentScreen === 'create' && (
-        <AgreementFlow
-          language={language}
-          initialDraft={activeDraft}
-          onDraftCleared={() => setPendingDraft(null)}
-          onExitToHome={() => handleNavigate('home')}
-          onVerifyPackage={handleVerifyFromSealed}
-        />
-      )}
+        {currentScreen === 'create' && (
+          <AgreementFlow
+            language={language}
+            initialDraft={activeDraft}
+            onDraftCleared={() => setPendingDraft(null)}
+            onExitToHome={() => handleNavigate('home')}
+            onVerifyPackage={handleVerifyFromSealed}
+          />
+        )}
 
-      {currentScreen === 'verify' && (
-        <VerifyScreen
-          language={language}
-          initialPackage={verifyInitialPkg}
-          onBack={() => handleNavigate('home')}
-        />
-      )}
+        {currentScreen === 'verify' && (
+          <VerifyScreen
+            language={language}
+            initialPackage={verifyInitialPkg}
+            onBack={() => handleNavigate('home')}
+          />
+        )}
 
-      {currentScreen === 'demo' && (
-        <DemoFlow
-          language={language}
-          onExitToHome={() => handleNavigate('home')}
-          onVerifyPackage={handleVerifyFromSealed}
-        />
-      )}
+        {currentScreen === 'demo' && (
+          <DemoFlow
+            language={language}
+            onExitToHome={() => handleNavigate('home')}
+            onVerifyPackage={handleVerifyFromSealed}
+          />
+        )}
+      </ErrorBoundary>
     </div>
   );
 };

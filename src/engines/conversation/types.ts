@@ -119,6 +119,8 @@ export interface AgreementState {
     lenderUnclearAttempts: number;
   };
   rejectionSource?: 'borrower' | 'lender';
+  activeAgreementId?: string;
+  sealingAttempt?: number;
   sealingError?: string;
   sealedPackage?: ExportPackage;
   lastError?: string;
@@ -174,8 +176,8 @@ export type ConversationAction =
       via: 'tap' | 'typed' | 'voice';
       revision: number;
     }
-  | { type: 'BEGIN_SEALING'; revision: number }
-  | { type: 'SEALING_SUCCEEDED'; pkg: ExportPackage; revision: number }
+  | { type: 'BEGIN_SEALING'; revision: number; agreementId?: string }
+  | { type: 'SEALING_SUCCEEDED'; pkg: ExportPackage; revision: number; attempt?: number }
   | { type: 'SEALING_FAILED'; error: string; revision: number }
   | { type: 'RETURN_TO_REVIEW_FROM_REJECTED' }
   | { type: 'CANCEL_AGREEMENT' }

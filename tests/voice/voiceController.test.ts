@@ -244,4 +244,42 @@ describe('VoiceController & Capabilities (SPEC 10, Pass 4 §3–6 & §16)', () =
     });
     expect(finals).toHaveLength(0);
   });
+
+  it('handles recognition errors (no-speech, not-allowed, network), interim-on-end, and slow speech', () => {
+    const { ctrl, instances, spokenUtterances } = createMockEnv();
+
+    // no-speech -> returns cleanly to idle
+    ctrl.handleOrbTap(baseCtx);
+    instances[0].onerror({ error: 'no-speech' });
+    expect(ctrl.getState()).toBe('idle');
+
+    // network error -> error state
+    ctrl.handleOrbTap(baseCtx);
+    instances[1].onerror({ error: 'network' });
+    expect(ctrl.getState()).toBe('error');
+
+    // Slow TTS + onerror resets to idle (before micUnavailable)
+    ctrl.speak('Read slowly', 'en-IN', 'slow');
+    expect(spokenUtterances.at(-1)?.rate).toBeLessThan(1);
+    spokenUtterances.at(-1)?.onerror?.();
+    expect(ctrl.getState()).toBe('idle');
+
+    // not-allowed -> unavailable state
+    ctrl.handleOrbTap(baseCtx);
+    instances[2].onerror({ error: 'not-allowed' });
+    expect(ctrl.getState()).toBe('unavailable');
+
+    // Also test stopAll resets cleanly on a fresh controller
+    const env2 = createMockEnv();
+    env2.ctrl.handleOrbTap(baseCtx);
+    env2.instances[0].onresult({
+      resultIndex: 0,
+      results: [{ isFinal: false, 0: { transcript: 'interim words' } }],
+    });
+    env2.instances[0].onend();
+    expect(env2.finals).toEqual([]);
+    env2.ctrl.speak('Test', 'en-IN');
+    env2.ctrl.invalidateContext();
+    expect(env2.ctrl.getState()).toBe('idle');
+  });
 });

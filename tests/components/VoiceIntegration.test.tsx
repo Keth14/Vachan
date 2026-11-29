@@ -3,6 +3,7 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import { VoiceOrb } from '../../src/components/voice/VoiceOrb';
 import { TranscriptReview } from '../../src/components/voice/TranscriptReview';
 import { HomeScreen } from '../../src/components/HomeScreen';
+import { ErrorBoundary } from '../../src/components/ErrorBoundary';
 import {
   conversationReducer,
   createInitialState,
@@ -206,5 +207,34 @@ describe('Conversation reducer Pass 4 provenance and language reset', () => {
     expect(state.confirmations.borrower).toBeUndefined();
     expect(state.confirmations.lender).toBeUndefined();
     expect(state.comprehension.result).toBeUndefined();
+  });
+});
+
+describe('ErrorBoundary safe recovery (Pass 5 A3)', () => {
+  it('renders safe recovery screen without claiming nothing was signed and allows reset', () => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const onReset = vi.fn();
+    let shouldThrow = true;
+
+    const Bomb = () => {
+      if (shouldThrow) throw new Error('Simulated UI crash');
+      return <div>Recovered UI</div>;
+    };
+
+    render(
+      <ErrorBoundary onReset={onReset}>
+        <Bomb />
+      </ErrorBoundary>,
+    );
+
+    expect(screen.getByText('Something interrupted the display')).toBeDefined();
+    expect(screen.getByText(/Any file you already downloaded remains saved/)).toBeDefined();
+
+    shouldThrow = false;
+    fireEvent.click(screen.getByText('Return to Home / होम पर लौटें'));
+    expect(onReset).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('Recovered UI')).toBeDefined();
+
+    spy.mockRestore();
   });
 });

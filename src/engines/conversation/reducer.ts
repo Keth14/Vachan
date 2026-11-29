@@ -1,6 +1,11 @@
-import { calculateFinance, FinanceOverflowError } from '../finance/finance';
+import {
+  calculateFinance,
+  FinanceOverflowError,
+  FinanceValidationError,
+} from '../finance/finance';
 import { extractTerms, interpretConsent, detectContradictions } from '../language';
 import { computeTermsHash } from '../trust/crypto';
+import { verifyPackage } from '../trust/verify';
 import type {
   AgreementState,
   ClarifyField,
@@ -100,13 +105,39 @@ export function getNextMissingField(terms: DraftTerms): ClarifyField | null {
   return null;
 }
 
+/**
+ * Centrally enforces rate <-> ratePeriod/method invariants:
+ * - Zero interest forces ratePeriod: 'none' and method: 'none'.
+ * - Positive interest clears incompatible 'none' values so CLARIFY asks explicitly.
+ */
+function normalizeRateTermInvariants(terms: DraftTerms): DraftTerms {
+  const out: DraftTerms = { ...terms };
+  if (out.rateBps === 0) {
+    out.ratePeriod = 'none';
+    out.method = 'none';
+  } else if (out.rateBps !== undefined && out.rateBps > 0) {
+    if (out.ratePeriod === 'none') {
+      delete out.ratePeriod;
+    }
+    if (out.method === 'none') {
+      delete out.method;
+    }
+  }
+  return out;
+}
+
+type BuildSnapshotResult =
+  | { overflow: true; validationError?: undefined }
+  | { overflow: false; validationError: string }
+  | { overflow: false; validationError?: undefined; snapshot: ReviewSnapshot };
+
 function buildReviewSnapshot(
   revision: number,
   lenderName: string,
   borrowerName: string,
   terms: DraftTerms,
   disbursementStatus: DisbursementStatus
-): { overflow: true } | { overflow: false; snapshot: ReviewSnapshot } {
+): BuildSnapshotResult {
   if (
     terms.principalPaise === undefined ||
     terms.rateBps === undefined ||
@@ -114,7 +145,7 @@ function buildReviewSnapshot(
     terms.method === undefined ||
     terms.durationMonths === undefined
   ) {
-    return { overflow: true };
+    return { overflow: false, validationError: 'Required loan terms are incomplete.' };
   }
 
   try {
@@ -172,7 +203,13 @@ function buildReviewSnapshot(
     if (err instanceof FinanceOverflowError) {
       return { overflow: true };
     }
-    throw err;
+    if (err instanceof FinanceValidationError) {
+      return { overflow: false, validationError: err.message };
+    }
+    return {
+      overflow: false,
+      validationError: err instanceof Error ? err.message : 'Unable to compute loan summary.',
+    };
   }
 }
 
@@ -290,12 +327,33 @@ export function conversationReducer(
         state.acceptedTerms,
         state.disbursementStatus
       );
+      if (snapRes.validationError) {
+        return {
+          ...state,
+          language: action.language,
+          step: 'CLARIFY',
+          clarifyField: getNextMissingField(normalizeRateTermInvariants(state.acceptedTerms)) ?? 'ratePeriod',
+          reviewRevision: newRevision,
+          reviewSnapshot: undefined,
+          overflowError: false,
+          comprehension: { attempts: 0 },
+          confirmations: {
+            borrower: undefined,
+            lender: undefined,
+            borrowerUnclearAttempts: 0,
+            lenderUnclearAttempts: 0,
+          },
+          rejectionSource: undefined,
+          sealingError: undefined,
+          lastError: snapRes.validationError,
+        };
+      }
       return {
         ...state,
         language: action.language,
         step: 'REVIEW',
         reviewRevision: newRevision,
-        reviewSnapshot: snapRes.overflow ? undefined : snapRes.snapshot,
+        reviewSnapshot: 'snapshot' in snapRes ? snapRes.snapshot : undefined,
         overflowError: snapRes.overflow,
         comprehension: { attempts: 0 },
         confirmations: {
@@ -415,12 +473,26 @@ export function conversationReducer(
           state.acceptedTerms,
           state.disbursementStatus
         );
+        if (snapRes.validationError) {
+          const normalized = normalizeRateTermInvariants(state.acceptedTerms);
+          return {
+            ...state,
+            acceptedTerms: normalized,
+            step: 'CLARIFY',
+            clarifyField: getNextMissingField(normalized) ?? 'ratePeriod',
+            isRecoveringDraft: false,
+            reviewRevision: newRevision,
+            reviewSnapshot: undefined,
+            overflowError: false,
+            lastError: snapRes.validationError,
+          };
+        }
         return {
           ...state,
           step: 'REVIEW',
           isRecoveringDraft: false,
           reviewRevision: newRevision,
-          reviewSnapshot: snapRes.overflow ? undefined : snapRes.snapshot,
+          reviewSnapshot: 'snapshot' in snapRes ? snapRes.snapshot : undefined,
           overflowError: snapRes.overflow,
           lastError: undefined,
         };
@@ -689,17 +761,17 @@ export function conversationReducer(
     }
 
     case 'RESOLVE_CONFLICT': {
+      if (state.step !== 'COLLECT' && state.step !== 'CLARIFY') {
+        return invalidTransition(state, 'Conflict resolution only valid during collection or clarification');
+      }
       if (!state.pendingConflict) {
         return invalidTransition(state, 'No pending conflict to resolve');
       }
-      const updated = { ...state.acceptedTerms };
+      let updated: DraftTerms = { ...state.acceptedTerms };
       if (action.choice === 'use_proposed') {
         (updated as any)[state.pendingConflict.field] = state.pendingConflict.proposedValue;
-        if (updated.rateBps === 0) {
-          updated.ratePeriod = 'none';
-          updated.method = 'none';
-        }
       }
+      updated = normalizeRateTermInvariants(updated);
       const nextMissing = getNextMissingField(updated);
       return {
         ...state,
@@ -738,6 +810,34 @@ export function conversationReducer(
       );
 
       if (snapRes.overflow) {
+        return {
+          ...state,
+          disbursementStatus: action.status,
+          step: 'REVIEW',
+          reviewRevision: newRevision,
+          reviewSnapshot: undefined,
+          overflowError: true,
+          lastError: undefined,
+        };
+      }
+
+      if (snapRes.validationError) {
+        const normalized = normalizeRateTermInvariants(state.acceptedTerms);
+        const missing = getNextMissingField(normalized);
+        return {
+          ...state,
+          acceptedTerms: normalized,
+          disbursementStatus: action.status,
+          step: 'CLARIFY',
+          clarifyField: missing ?? 'ratePeriod',
+          reviewRevision: newRevision,
+          reviewSnapshot: undefined,
+          overflowError: false,
+          lastError: snapRes.validationError,
+        };
+      }
+
+      if (!('snapshot' in snapRes)) {
         return {
           ...state,
           disbursementStatus: action.status,
@@ -853,6 +953,29 @@ export function conversationReducer(
       );
 
       if (snapRes.overflow) {
+        return {
+          ...baseReset,
+          step: 'REVIEW',
+          reviewSnapshot: undefined,
+          overflowError: true,
+        };
+      }
+
+      if (snapRes.validationError) {
+        const normalized = normalizeRateTermInvariants(nextTerms);
+        const missing = getNextMissingField(normalized);
+        return {
+          ...baseReset,
+          acceptedTerms: normalized,
+          step: 'CLARIFY',
+          clarifyField: missing ?? 'ratePeriod',
+          reviewSnapshot: undefined,
+          overflowError: false,
+          lastError: snapRes.validationError,
+        };
+      }
+
+      if (!('snapshot' in snapRes)) {
         return {
           ...baseReset,
           step: 'REVIEW',
@@ -1151,22 +1274,78 @@ export function conversationReducer(
       return {
         ...state,
         step: 'SEALING',
+        activeAgreementId: action.agreementId ?? state.activeAgreementId,
+        sealingAttempt: (state.sealingAttempt ?? 0) + 1,
         sealingError: undefined,
         lastError: undefined,
       };
     }
 
     case 'SEALING_SUCCEEDED': {
-      // Idempotent if already sealed with same package/agreementId
+      // Idempotent only if already sealed with the exact same agreementId
       if (state.step === 'SEALED' && state.sealedPackage) {
-        return state;
+        if (action.pkg?.record?.agreementId === state.sealedPackage.record.agreementId) {
+          return state;
+        }
+        return invalidTransition(state, 'Agreement is already sealed with a different package');
       }
-      if (state.step !== 'SEALING') {
+      if (state.step !== 'SEALING' || !state.reviewSnapshot) {
         return invalidTransition(state, 'SEALING_SUCCEEDED only valid from SEALING');
       }
       if (action.revision !== state.reviewRevision) {
         return invalidTransition(state, 'Stale action: review terms have changed');
       }
+      if (action.attempt !== undefined && action.attempt !== state.sealingAttempt) {
+        return invalidTransition(state, 'Stale sealing attempt');
+      }
+
+      // Independently verify package integrity, schema, and signatures
+      let verifyRes;
+      try {
+        verifyRes = verifyPackage(JSON.stringify(action.pkg));
+      } catch {
+        return invalidTransition(state, 'Sealed package could not be serialized for verification');
+      }
+      if (!verifyRes.valid) {
+        return invalidTransition(state, `Sealed package failed verification (${verifyRes.code}): ${verifyRes.message}`);
+      }
+
+      const rec = action.pkg.record;
+      const snap = state.reviewSnapshot;
+      const { borrower, lender } = state.confirmations;
+
+      if (rec.mode !== state.mode) {
+        return invalidTransition(state, 'Sealed package mode does not match session mode');
+      }
+      if (state.activeAgreementId && rec.agreementId !== state.activeAgreementId) {
+        return invalidTransition(state, 'Sealed package agreementId does not match active agreement');
+      }
+      if (
+        rec.parties.lender.name !== snap.parties.lender.name ||
+        rec.parties.borrower.name !== snap.parties.borrower.name
+      ) {
+        return invalidTransition(state, 'Sealed package parties do not match finalized review snapshot');
+      }
+      if (!borrower || !lender) {
+        return invalidTransition(state, 'Active confirmations missing during sealing');
+      }
+
+      const [c0, c1] = rec.confirmations;
+      const recBorrower = c0.role === 'borrower' ? c0 : c1.role === 'borrower' ? c1 : undefined;
+      const recLender = c0.role === 'lender' ? c0 : c1.role === 'lender' ? c1 : undefined;
+      if (
+        !recBorrower ||
+        !recLender ||
+        recBorrower.termsHash !== snap.termsHash ||
+        recLender.termsHash !== snap.termsHash ||
+        recBorrower.at !== borrower.at ||
+        recBorrower.via !== borrower.via ||
+        recLender.at !== lender.at ||
+        recLender.via !== lender.via
+      ) {
+        return invalidTransition(state, 'Sealed package confirmations do not match finalized confirmations');
+      }
+
       return {
         ...state,
         step: 'SEALED',
@@ -1196,10 +1375,14 @@ export function conversationReducer(
       if (state.step !== 'REJECTED') {
         return invalidTransition(state, 'Can only return to Review from REJECTED');
       }
+      const nextRevision = state.reviewRevision + 1;
       return {
         ...state,
         step: 'REVIEW',
-        reviewRevision: state.reviewRevision + 1,
+        reviewRevision: nextRevision,
+        reviewSnapshot: state.reviewSnapshot
+          ? { ...state.reviewSnapshot, revision: nextRevision }
+          : undefined,
         comprehension: { attempts: 0 },
         confirmations: {
           borrower: undefined,

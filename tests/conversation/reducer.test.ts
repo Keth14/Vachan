@@ -805,4 +805,406 @@ describe('Pure Conversation Reducer (Task 1 & Task 18)', () => {
       expect(state.pendingConflict).toBeUndefined();
     });
   });
+
+  describe('Pass 5 Part A regression fixes (A1–A3)', () => {
+    it('A1: resolves 0% -> positive rate conflict without retaining ratePeriod/method as none', () => {
+      let state = createInitialState('en-IN');
+      state = conversationReducer(state, { type: 'START_AGREEMENT' });
+      state = conversationReducer(state, { type: 'CONSENT_BORROWER' });
+      state = conversationReducer(state, { type: 'CONSENT_LENDER' });
+      state = conversationReducer(state, { type: 'PROCEED_FROM_CONSENT' });
+      state = conversationReducer(state, {
+        type: 'SUBMIT_PARTIES',
+        lenderName: 'Test Lender',
+        borrowerName: 'Test Borrower',
+      });
+
+      // 1. Collect "1000 rupees at 0%"
+      state = conversationReducer(state, {
+        type: 'SUBMIT_COLLECT_UTTERANCE',
+        text: '1000 rupees at 0%',
+      });
+      expect(state.step).toBe('CLARIFY');
+      expect(state.clarifyField).toBe('durationMonths');
+      expect(state.acceptedTerms.ratePeriod).toBe('none');
+      expect(state.acceptedTerms.method).toBe('none');
+
+      // 2. At duration clarification, enter "2% per month simple for 6 months"
+      state = conversationReducer(state, {
+        type: 'SUBMIT_CLARIFY_TEXT',
+        text: '2% per month simple for 6 months',
+      });
+      expect(state.pendingConflict?.field).toBe('rateBps');
+      expect(state.pendingConflict?.proposedValue).toBe(200);
+
+      // 3. Choose use_proposed for conflicting rate
+      state = conversationReducer(state, {
+        type: 'RESOLVE_CONFLICT',
+        choice: 'use_proposed',
+      });
+      expect(state.acceptedTerms.rateBps).toBe(200);
+      expect(state.acceptedTerms.ratePeriod).toBeUndefined();
+      expect(state.acceptedTerms.method).toBeUndefined();
+      expect(state.step).toBe('CLARIFY');
+      expect(state.clarifyField).toBe('ratePeriod');
+
+      // 4. Complete missing fields explicitly
+      state = conversationReducer(state, {
+        type: 'SUBMIT_CLARIFY_STRUCTURED',
+        field: 'ratePeriod',
+        value: 'month',
+      });
+      expect(state.clarifyField).toBe('method');
+
+      state = conversationReducer(state, {
+        type: 'SUBMIT_CLARIFY_STRUCTURED',
+        field: 'method',
+        value: 'simple',
+      });
+      expect(state.clarifyField).toBe('durationMonths');
+
+      state = conversationReducer(state, {
+        type: 'SUBMIT_CLARIFY_STRUCTURED',
+        field: 'durationMonths',
+        value: 6,
+      });
+      expect(state.step).toBe('DISBURSEMENT');
+
+      // 5. Submit disbursement -> REVIEW without FinanceValidationError crash
+      state = conversationReducer(state, {
+        type: 'SUBMIT_DISBURSEMENT',
+        status: 'received_in_full',
+      });
+      expect(state.step).toBe('REVIEW');
+      expect(state.reviewSnapshot?.computed.totalPaise).toBe(112000);
+    });
+
+    it('A1: guards RESOLVE_CONFLICT against invalid steps', () => {
+      const state = createInitialState('en-IN');
+      const next = conversationReducer(state, {
+        type: 'RESOLVE_CONFLICT',
+        choice: 'keep_existing',
+      });
+      expect(next.lastError).toBeDefined();
+      expect(next.step).toBe('HOME');
+    });
+
+    it('A2 & A3: rejects tampered/mismatched SEALING_SUCCEEDED and keeps reviewSnapshot.revision synced on RETURN_TO_REVIEW_FROM_REJECTED', () => {
+      let state = createInitialState('en-IN');
+      state = conversationReducer(state, { type: 'START_AGREEMENT', mode: 'live' });
+      state = conversationReducer(state, { type: 'CONSENT_BORROWER' });
+      state = conversationReducer(state, { type: 'CONSENT_LENDER' });
+      state = conversationReducer(state, { type: 'PROCEED_FROM_CONSENT' });
+      state = conversationReducer(state, {
+        type: 'SUBMIT_PARTIES',
+        lenderName: 'Test Lender',
+        borrowerName: 'Test Borrower',
+      });
+      state = conversationReducer(state, {
+        type: 'SUBMIT_COLLECT_UTTERANCE',
+        text: '10000 rupees 2% per month 6 months simple',
+      });
+      state = conversationReducer(state, {
+        type: 'SUBMIT_DISBURSEMENT',
+        status: 'received_in_full',
+      });
+      const rev1 = state.reviewRevision;
+      state = conversationReducer(state, { type: 'PROCEED_TO_BORROWER_HANDOFF', revision: rev1 });
+      state = conversationReducer(state, { type: 'CONFIRM_BORROWER_HANDOFF', revision: rev1 });
+      state = conversationReducer(state, { type: 'SUBMIT_COMPREHENSION', answerPaise: 1120000, revision: rev1 });
+      state = conversationReducer(state, {
+        type: 'SUBMIT_BORROWER_CONFIRMATION',
+        decision: 'tap_reject',
+        at: '2026-11-29T12:00:00Z',
+        via: 'tap',
+        revision: rev1,
+      });
+      expect(state.step).toBe('REJECTED');
+
+      // A3: RETURN_TO_REVIEW_FROM_REJECTED syncs reviewSnapshot.revision
+      state = conversationReducer(state, { type: 'RETURN_TO_REVIEW_FROM_REJECTED' });
+      expect(state.step).toBe('REVIEW');
+      expect(state.reviewSnapshot?.revision).toBe(state.reviewRevision);
+
+      const rev2 = state.reviewRevision;
+      state = conversationReducer(state, { type: 'PROCEED_TO_BORROWER_HANDOFF', revision: rev2 });
+      state = conversationReducer(state, { type: 'CONFIRM_BORROWER_HANDOFF', revision: rev2 });
+      state = conversationReducer(state, { type: 'SUBMIT_COMPREHENSION', answerPaise: 1120000, revision: rev2 });
+      state = conversationReducer(state, {
+        type: 'SUBMIT_BORROWER_CONFIRMATION',
+        decision: 'tap_agree',
+        at: '2026-11-29T12:01:00Z',
+        via: 'tap',
+        revision: rev2,
+      });
+      state = conversationReducer(state, { type: 'CONFIRM_LENDER_HANDOFF', revision: rev2 });
+      state = conversationReducer(state, {
+        type: 'SUBMIT_LENDER_CONFIRMATION',
+        decision: 'tap_agree',
+        at: '2026-11-29T12:02:00Z',
+        via: 'tap',
+        revision: rev2,
+      });
+
+      const agreementId = '11111111-1111-4111-8111-111111111111';
+      state = conversationReducer(state, {
+        type: 'BEGIN_SEALING',
+        revision: rev2,
+        agreementId,
+      });
+      expect(state.step).toBe('SEALING');
+
+      // Seal valid package first
+      const sealed = sealReviewedAgreement(state, agreementId, '2026-11-29T12:03:00Z');
+      expect(sealed.ok).toBe(true);
+      if (!sealed.ok) return;
+
+      // A2: Tampered package rejected by SEALING_SUCCEEDED
+      const tampered = structuredClone(sealed.pkg);
+      tampered.record.terms.principalPaise = 9999900;
+      const afterTamper = conversationReducer(state, {
+        type: 'SEALING_SUCCEEDED',
+        pkg: tampered,
+        revision: rev2,
+      });
+      expect(afterTamper.step).toBe('SEALING');
+      expect(afterTamper.lastError).toBeDefined();
+
+      // A2: Stale attempt rejected
+      const afterStaleAttempt = conversationReducer(state, {
+        type: 'SEALING_SUCCEEDED',
+        pkg: sealed.pkg,
+        revision: rev2,
+        attempt: (state.sealingAttempt ?? 1) + 99,
+      });
+      expect(afterStaleAttempt.step).toBe('SEALING');
+      expect(afterStaleAttempt.lastError).toContain('Stale sealing attempt');
+
+      // A2: Valid package accepted
+      const afterValid = conversationReducer(state, {
+        type: 'SEALING_SUCCEEDED',
+        pkg: sealed.pkg,
+        revision: rev2,
+        attempt: state.sealingAttempt,
+      });
+      expect(afterValid.step).toBe('SEALED');
+      expect(afterValid.sealedPackage?.record.agreementId).toBe(agreementId);
+
+      // A2: Idempotent for same agreementId, rejected for different agreementId
+      const idempotent = conversationReducer(afterValid, {
+        type: 'SEALING_SUCCEEDED',
+        pkg: sealed.pkg,
+        revision: rev2,
+      });
+      expect(idempotent).toBe(afterValid);
+
+      const diffIdPkg = structuredClone(sealed.pkg);
+      diffIdPkg.record.agreementId = '22222222-2222-4222-8222-222222222222';
+      const rejectedDiffId = conversationReducer(afterValid, {
+        type: 'SEALING_SUCCEEDED',
+        pkg: diffIdPkg,
+        revision: rev2,
+      });
+      expect(rejectedDiffId.lastError).toContain('different package');
+
+      // A2: Rejects mode, agreementId, and confirmation mismatches on SEALING state
+      const stateDemoMode = { ...state, mode: 'demo' as const };
+      expect(
+        conversationReducer(stateDemoMode, {
+          type: 'SEALING_SUCCEEDED',
+          pkg: sealed.pkg,
+          revision: rev2,
+        }).lastError
+      ).toContain('mode');
+
+      const stateDiffId = {
+        ...state,
+        activeAgreementId: '33333333-3333-4333-8333-333333333333',
+      };
+      expect(
+        conversationReducer(stateDiffId, {
+          type: 'SEALING_SUCCEEDED',
+          pkg: sealed.pkg,
+          revision: rev2,
+        }).lastError
+      ).toContain('agreementId');
+
+      const stateDiffParty = {
+        ...state,
+        reviewSnapshot: {
+          ...state.reviewSnapshot!,
+          parties: { lender: { name: 'Other' }, borrower: { name: 'Test Borrower' } },
+        },
+      };
+      expect(
+        conversationReducer(stateDiffParty, {
+          type: 'SEALING_SUCCEEDED',
+          pkg: sealed.pkg,
+          revision: rev2,
+        }).lastError
+      ).toContain('parties');
+
+      const stateDiffConf = {
+        ...state,
+        confirmations: {
+          ...state.confirmations,
+          borrower: { ...state.confirmations.borrower!, via: 'voice' as const },
+        },
+      };
+      expect(
+        conversationReducer(stateDiffConf, {
+          type: 'SEALING_SUCCEEDED',
+          pkg: sealed.pkg,
+          revision: rev2,
+        }).lastError
+      ).toContain('confirmations');
+    });
+
+    it('S14 & A1: handles START_RECOVERY_CONSENT routing and FinanceValidationError fallback safely', () => {
+      // Recovery to REVIEW
+      let state = createInitialState('en-IN');
+      state = conversationReducer(state, {
+        type: 'START_RECOVERY_CONSENT',
+        parties: { lenderName: 'Ramesh', borrowerName: 'Suresh' },
+        acceptedTerms: {
+          principalPaise: 1000000,
+          rateBps: 200,
+          ratePeriod: 'month',
+          method: 'simple',
+          durationMonths: 6,
+        },
+        disbursementStatus: 'received_in_full',
+        language: 'en-IN',
+        inputMode: 'typed',
+      });
+      state = conversationReducer(state, { type: 'CONSENT_BORROWER' });
+      state = conversationReducer(state, { type: 'CONSENT_LENDER' });
+      state = conversationReducer(state, { type: 'PROCEED_FROM_CONSENT' });
+      expect(state.step).toBe('REVIEW');
+      expect(state.reviewSnapshot?.computed.totalPaise).toBe(1120000);
+
+      // Corrupted draft with positive rate and 'none' period recovers safely to CLARIFY
+      let badState = createInitialState('en-IN');
+      badState = conversationReducer(badState, {
+        type: 'START_RECOVERY_CONSENT',
+        parties: { lenderName: 'Ramesh', borrowerName: 'Suresh' },
+        acceptedTerms: {
+          principalPaise: 1000000,
+          rateBps: 200,
+          ratePeriod: 'none',
+          method: 'none',
+          durationMonths: 6,
+        },
+        disbursementStatus: 'received_in_full',
+        language: 'en-IN',
+        inputMode: 'typed',
+      });
+      badState = conversationReducer(badState, { type: 'CONSENT_BORROWER' });
+      badState = conversationReducer(badState, { type: 'CONSENT_LENDER' });
+      badState = conversationReducer(badState, { type: 'PROCEED_FROM_CONSENT' });
+      expect(badState.step).toBe('CLARIFY');
+      expect(badState.clarifyField).toBe('ratePeriod');
+
+      // Sealing guard coverage
+      expect(sealReviewedAgreement(state, '11111111-1111-4111-8111-111111111111', '2026-11-29T12:00:00Z').ok).toBe(false);
+      const fakeSealing = { ...state, step: 'SEALING' as const };
+      expect(sealReviewedAgreement(fakeSealing, '11111111-1111-4111-8111-111111111111', '2026-11-29T12:00:00Z').ok).toBe(false);
+
+      // Overflow in SUBMIT_DISBURSEMENT and SET_LANGUAGE, plus REJECT_PARTIAL_DISBURSEMENT, SEALING_FAILED, CANCEL_AGREEMENT, RESET_TO_HOME
+      let ov = createInitialState('en-IN');
+      ov = conversationReducer(ov, { type: 'START_AGREEMENT' });
+      ov = conversationReducer(ov, { type: 'CONSENT_BORROWER' });
+      ov = conversationReducer(ov, { type: 'CONSENT_LENDER' });
+      ov = conversationReducer(ov, { type: 'PROCEED_FROM_CONSENT' });
+      ov = conversationReducer(ov, { type: 'SUBMIT_PARTIES', lenderName: 'Ramesh', borrowerName: 'Suresh' });
+      ov = conversationReducer(ov, { type: 'SKIP_COLLECT' });
+      ov = conversationReducer(ov, { type: 'SUBMIT_CLARIFY_STRUCTURED', field: 'principal', value: 1000000000 });
+      ov = conversationReducer(ov, { type: 'SUBMIT_CLARIFY_STRUCTURED', field: 'rate', value: 10000 });
+      ov = conversationReducer(ov, { type: 'SUBMIT_CLARIFY_STRUCTURED', field: 'ratePeriod', value: 'month' });
+      ov = conversationReducer(ov, { type: 'SUBMIT_CLARIFY_STRUCTURED', field: 'method', value: 'compound_monthly' });
+      ov = conversationReducer(ov, { type: 'SUBMIT_CLARIFY_STRUCTURED', field: 'durationMonths', value: 120 });
+      ov = conversationReducer(ov, { type: 'REJECT_PARTIAL_DISBURSEMENT' });
+      expect(ov.lastError).toContain('Partial disbursement');
+      ov = conversationReducer(ov, { type: 'SUBMIT_DISBURSEMENT', status: 'received_in_full' });
+      expect(ov.overflowError).toBe(true);
+      ov = conversationReducer(ov, { type: 'SET_LANGUAGE', language: 'hi-IN' });
+      expect(ov.overflowError).toBe(true);
+      ov = conversationReducer(ov, { type: 'CANCEL_AGREEMENT' });
+      expect(ov.step).toBe('CANCELLED');
+      ov = conversationReducer(ov, { type: 'RESET_TO_HOME' });
+      expect(ov.step).toBe('HOME');
+
+      // Name validation error paths and SEALING_FAILED recovery
+      expect(normalizeAndValidateName('').valid).toBe(false);
+      expect(normalizeAndValidateName('a'.repeat(45)).valid).toBe(false);
+      expect(normalizeAndValidateName('\uD800').valid).toBe(false);
+
+      let sf = createInitialState('en-IN');
+      sf = conversationReducer(sf, { type: 'START_AGREEMENT' });
+      sf = conversationReducer(sf, { type: 'CONSENT_BORROWER' });
+      sf = conversationReducer(sf, { type: 'CONSENT_LENDER' });
+      sf = conversationReducer(sf, { type: 'PROCEED_FROM_CONSENT' });
+      sf = conversationReducer(sf, { type: 'SUBMIT_PARTIES', lenderName: 'Ramesh', borrowerName: 'Suresh' });
+      sf = conversationReducer(sf, { type: 'SUBMIT_COLLECT_UTTERANCE', text: '10000 rupees 2% per month 6 months simple' });
+      sf = conversationReducer(sf, { type: 'SUBMIT_DISBURSEMENT', status: 'received_in_full' });
+      const r = sf.reviewRevision;
+      sf = conversationReducer(sf, { type: 'PROCEED_TO_BORROWER_HANDOFF', revision: r });
+      sf = conversationReducer(sf, { type: 'CONFIRM_BORROWER_HANDOFF', revision: r });
+      sf = conversationReducer(sf, { type: 'SKIP_COMPREHENSION', revision: r });
+      sf = conversationReducer(sf, { type: 'SUBMIT_BORROWER_CONFIRMATION', decision: 'tap_agree', at: '2026-11-29T12:00:00Z', via: 'tap', revision: r });
+      sf = conversationReducer(sf, { type: 'CONFIRM_LENDER_HANDOFF', revision: r });
+      sf = conversationReducer(sf, { type: 'SUBMIT_LENDER_CONFIRMATION', decision: 'tap_agree', at: '2026-11-29T12:01:00Z', via: 'tap', revision: r });
+      sf = conversationReducer(sf, { type: 'BEGIN_SEALING', revision: r });
+      sf = conversationReducer(sf, { type: 'SEALING_FAILED', error: 'Test failure', revision: r });
+      expect(sf.step).toBe('CONFIRM_LENDER');
+      expect(sf.sealingError).toBe('Test failure');
+
+      // Utterance confirmations (unclear, reject), comprehension wrong-answer explanation, and EDIT_FROM_REVIEW
+      let cu = createInitialState('en-IN');
+      cu = conversationReducer(cu, { type: 'START_AGREEMENT' });
+      cu = conversationReducer(cu, { type: 'CONSENT_BORROWER' });
+      cu = conversationReducer(cu, { type: 'CONSENT_LENDER' });
+      cu = conversationReducer(cu, { type: 'PROCEED_FROM_CONSENT' });
+      cu = conversationReducer(cu, { type: 'SUBMIT_PARTIES', lenderName: 'Ramesh', borrowerName: 'Suresh' });
+      cu = conversationReducer(cu, { type: 'SUBMIT_COLLECT_UTTERANCE', text: '10000 rupees 2% per month 6 months simple' });
+      cu = conversationReducer(cu, { type: 'SUBMIT_DISBURSEMENT', status: 'received_in_full' });
+      cu = conversationReducer(cu, { type: 'EDIT_FROM_REVIEW', target: 'parties', parties: { lenderName: 'Amit', borrowerName: 'Sumit' } });
+      cu = conversationReducer(cu, { type: 'EDIT_FROM_REVIEW', target: 'disbursement', value: 'not_yet_received' });
+      const cr = cu.reviewRevision;
+      cu = conversationReducer(cu, { type: 'PROCEED_TO_BORROWER_HANDOFF', revision: cr });
+      cu = conversationReducer(cu, { type: 'CONFIRM_BORROWER_HANDOFF', revision: cr });
+      cu = conversationReducer(cu, { type: 'SUBMIT_COMPREHENSION', answerPaise: 999900, revision: cr });
+      expect(cu.comprehension.attempts).toBe(1);
+      cu = conversationReducer(cu, { type: 'SUBMIT_COMPREHENSION', answerPaise: 999900, revision: cr });
+      cu = conversationReducer(cu, { type: 'SUBMIT_COMPREHENSION', answerPaise: 999900, revision: cr });
+      expect(cu.comprehension.result).toBe('incorrect_after_explanation');
+      expect(cu.step).toBe('CONFIRM_BORROWER');
+      cu = conversationReducer(cu, { type: 'SUBMIT_BORROWER_CONFIRMATION', decision: 'utterance', text: 'maybe', at: '2026-11-29T12:00:00Z', via: 'voice', revision: cr });
+      expect(cu.confirmations.borrowerUnclearAttempts).toBe(1);
+      cu = conversationReducer(cu, { type: 'SUBMIT_BORROWER_CONFIRMATION', decision: 'utterance', text: 'haan', at: '2026-11-29T12:01:00Z', via: 'voice', revision: cr });
+      expect(cu.step).toBe('HANDOFF_LENDER');
+      cu = conversationReducer(cu, { type: 'CONFIRM_LENDER_HANDOFF', revision: cr });
+      cu = conversationReducer(cu, { type: 'SUBMIT_LENDER_CONFIRMATION', decision: 'utterance', text: 'maybe', at: '2026-11-29T12:02:00Z', via: 'voice', revision: cr });
+      expect(cu.confirmations.lenderUnclearAttempts).toBe(1);
+      cu = conversationReducer(cu, { type: 'SUBMIT_LENDER_CONFIRMATION', decision: 'utterance', text: 'nahi', at: '2026-11-29T12:03:00Z', via: 'voice', revision: cr });
+      expect(cu.step).toBe('REJECTED');
+      expect(cu.rejectionSource).toBe('lender');
+
+      // Recovery with incomplete terms routes to CLARIFY, and empty clarify text increments attempts
+      let rec = createInitialState('en-IN');
+      rec = conversationReducer(rec, {
+        type: 'START_RECOVERY_CONSENT',
+        parties: { lenderName: 'Ramesh', borrowerName: 'Suresh' },
+        acceptedTerms: { principalPaise: 1000000 },
+        language: 'en-IN',
+        inputMode: 'typed',
+      });
+      rec = conversationReducer(rec, { type: 'CONSENT_BORROWER' });
+      rec = conversationReducer(rec, { type: 'CONSENT_LENDER' });
+      rec = conversationReducer(rec, { type: 'PROCEED_FROM_CONSENT' });
+      expect(rec.step).toBe('CLARIFY');
+      rec = conversationReducer(rec, { type: 'SUBMIT_CLARIFY_TEXT', text: 'hello world' });
+      expect(rec.clarifyAttempts.rate).toBe(1);
+    });
+  });
 });

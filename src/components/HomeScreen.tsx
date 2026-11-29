@@ -87,9 +87,6 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         </section>
       )}
       <div className="vachan-hero">
-        <div className="vachan-badge" aria-label={strings.badge}>
-          {strings.badge}
-        </div>
         <h1 className="vachan-title">
           <span className="vachan-title-deva">वचन</span>
           <span className="vachan-title-dot">·</span>

@@ -230,7 +230,14 @@ export const DemoFlow: React.FC<Props> = ({
           });
         } else {
           setSimulatedLog('[Simulated] Sealing and signing demo package...');
-          dispatch({ type: 'BEGIN_SEALING', revision: rev });
+          if (!agreementIdRef.current) {
+            agreementIdRef.current = generateAgreementId();
+          }
+          dispatch({
+            type: 'BEGIN_SEALING',
+            revision: rev,
+            agreementId: agreementIdRef.current,
+          });
         }
         break;
       }

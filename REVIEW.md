@@ -609,3 +609,46 @@ Claude independently reproduced all 317 passing tests on commit `858c92de0c7e39d
 2. Tap **1. Make an agreement**, check both consent boxes, and tap **Use voice & continue →** (grant microphone permission when prompted).
 3. Test **Tap to speak** in **English (`en-IN`)** and **Hindi (`hi-IN`)** on Step 3 (e.g., *"das hazaar rupaye do pratishat mahina chhah mahine"*), verify the heard transcript in the review box, and confirm **Use this** vs **Fix** provenance.
 4. Test **Read prompt aloud** (`Normal` / `Slow`) and verify tapping the voice orb interrupts TTS cleanly.
+
+---
+
+## 14. Pass 5: Release-Critical Corrections, Visual Polish, Accessibility & Dark Theme
+
+### A. Part A Release-Critical Corrections
+1. **A1 — Conflict Resolution & Finance Validation (`src/engines/conversation/reducer.ts`):**
+   - Added valid-step guard (`COLLECT` / `CLARIFY`) to `RESOLVE_CONFLICT`.
+   - Added centralized `normalizeRateTermInvariants()` so changing rate from `0%` to positive clears incompatible `ratePeriod: 'none'` / `method: 'none'` and routes to `CLARIFY` for explicit selection; changing to `0%` enforces `'none'`.
+   - Caught `FinanceValidationError` cleanly in `buildReviewSnapshot()` so UI transitions never crash.
+2. **A2 — Sealing Result Validation (`src/engines/conversation/reducer.ts`, `AgreementFlow.tsx`, `DemoFlow.tsx`):**
+   - Added `activeAgreementId` and `sealingAttempt` tracking on `AgreementState` (`BEGIN_SEALING`).
+   - `SEALING_SUCCEEDED` now runs `verifyPackage()` independently and rejects mismatched `mode`, `agreementId`, `parties`, `confirmations`, `reviewRevision`, or `sealingAttempt`.
+3. **A3 — Remaining Review Findings:**
+   - Synchronized `reviewSnapshot.revision` in `RETURN_TO_REVIEW_FROM_REJECTED`.
+   - Confirmed `try { ... } finally { keyPair.privateKey.fill(0); }` in `src/engines/conversation/sealing.ts`.
+   - Added top-level recovery `src/components/ErrorBoundary.tsx` wrapping `<App />` screens without fabricating success, deleting downloaded files, or claiming nothing was signed.
+
+### B. Part B Visual Polish, Accessibility & Dark Theme
+- **Home & Typography:** Removed development-stage badge from `HomeScreen.tsx`; maintained calm `#F7F4EC` ivory / `#254B3B` forest / `#273A32` ink / decorative `#C38D54` amber identity with `18px` base font and `>= 44x44px` touch targets.
+- **Dark Theme (`src/design-system/tokens.css` & `src/app/App.css`):** Implemented `@media (prefers-color-scheme: dark)` using `#121D17` canvas, `#1B2B23` surface, `#EDE9DD` ink, `#93D2B5` primary, `#10241A` on-primary, and decorative `#C38D54` accent (WCAG AA/AAA verified).
+- **Motion:** Calm `350ms` transitions and breathing orb keyframes (`vachan-orb-breathe`) respecting `prefers-reduced-motion`.
+
+### C. Automated Test, Coverage & Browser Verification
+- **Typecheck & Build:** `tsc --noEmit` (`0` errors); `vite build` succeeded (`dist/assets/index-BVXf1W_H.js`, `464.24 kB` in Docker).
+- **Automated Tests:** **388 / 388 passed** across **22** test files (including 6 new Part A regression tests in `tests/conversation/reducer.test.ts` and `tests/components/VoiceIntegration.test.tsx`).
+- **Overall Engine Statement Coverage:** **90.01%** (Functions: **99.09%**, Lines: **90.01%**).
+- **Docker & Headless Chrome CDP E2E (`http://127.0.0.1:3000`):**
+  - Container `vachan-app` healthy; `baseFontPx: 18`, `overflow360Ok: true`, `overflow1280Ok: true`, `errors: []`.
+  - Captured and visually inspected screenshots: `pass5-home-360px.png`, `pass5-dark-home-360px.png`, `pass5-home-desktop.png`, `pass5-voice-collection.png`, `pass5-reality-check.png`, `pass5-dark-reality-check.png`, `pass5-borrower-handoff.png`, `pass5-confirmation.png`, `pass5-sealed.png`, `pass5-verify.png`, `pass5-tamper.png`.
+
+### D. Acceptance Criteria Status (Pass 5 Scope: U1–U8)
+
+| ID | Criterion | Status | Evidence |
+|---|---|---|---|
+| **U1** | Works on 360px phone with no horizontal scrolling or clumped layout | **Verified** | Headless Chrome CDP (`overflow360Ok: true`) & `screenshots/pass5-home-360px.png` |
+| **U2** | Text contrast meets WCAG AA; `accent` carries no text | **Verified** | `src/design-system/tokens.css`, `src/app/App.css` & visual inspection of light/dark screenshots |
+| **U3** | Dark theme works and meets AA (`prefers-color-scheme`) | **Verified** | `src/design-system/tokens.css` & `screenshots/pass5-dark-home-360px.png`, `pass5-dark-reality-check.png` |
+| **U4** | All voice actions have touch/keyboard alternatives; all speech visible as text | **Verified** | `VoiceOrb.tsx`, `TranscriptReview.tsx`, `AgreementFlow.tsx` |
+| **U5** | Animations are smooth (300–600ms) and respect `prefers-reduced-motion` | **Verified** | `src/app/App.css` & `src/design-system/tokens.css` |
+| **U6** | No on-screen how-to text on the voice screen beyond the prompt | **Verified** | `VoiceOrb.tsx`, `AgreementFlow.tsx` & `screenshots/pass5-voice-collection.png` |
+| **U7** | Fonts bundled from own origin; offline calculation/typed/demo/signing/verify work | **Verified** | `public/fonts/*.woff2`, `nginx.conf` CSP, `npm run build` |
+| **U8** | Hindi renders correctly (Devanagari) in UI and speech prompts | **Verified (UI); Pending native-speaker review & real-device mic (`V1`)** | `HomeScreen.test.tsx`, `strings.ts`, `NotoSansDevanagari-Regular.woff2` |

@@ -285,13 +285,18 @@ export const AgreementFlow: React.FC<Props> = ({
     const rev = state.reviewRevision;
 
     voiceCtrlRef.current?.invalidateContext();
-    dispatch({ type: 'BEGIN_SEALING', revision: rev });
-
     if (!agreementIdRef.current) {
       agreementIdRef.current = generateAgreementId();
     }
 
-    const sealingState = conversationReducer(state, { type: 'BEGIN_SEALING', revision: rev });
+    const beginAction = {
+      type: 'BEGIN_SEALING' as const,
+      revision: rev,
+      agreementId: agreementIdRef.current,
+    };
+    dispatch(beginAction);
+
+    const sealingState = conversationReducer(state, beginAction);
     if (sealingState.step !== 'SEALING') {
       sealingInFlightRef.current = false;
       return;
