@@ -151,6 +151,7 @@ addEntry('सौ', { multiplier: 100, language: 'hi-Deva' });
 addEntry('thousand', { multiplier: 1000, language: 'en' });
 addEntry('hazaar', { multiplier: 1000, language: 'hi-Latn' });
 addEntry('hazar', { multiplier: 1000, language: 'hi-Latn' });
+addEntry('hajar', { multiplier: 1000, language: 'hi-Latn' });
 addEntry('हज़ार', { multiplier: 1000, language: 'hi-Deva' });
 addEntry('हजार', { multiplier: 1000, language: 'hi-Deva' });
 

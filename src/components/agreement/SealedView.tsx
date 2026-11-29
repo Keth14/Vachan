@@ -92,6 +92,7 @@ export const SealedView: React.FC<Props> = ({
             <span className="vachan-subtext">({amountToWords(record.computed.totalPaise, language)})</span>
           </dd>
         </div>
+        {record.terms.fixedRepaymentPaise !== undefined && <div className="vachan-review-row"><dt>{isHi ? 'वापसी का तरीका' : 'Repayment arrangement'}</dt><dd>{isHi ? 'तय रकम' : 'Fixed total, no separate percentage agreed'}</dd></div>}
         <div className="vachan-review-row">
           <dt>{isHi ? 'पैसे मिलने की स्थिति' : 'Disbursement status'}</dt>
           <dd>{appA.disbursementStatus(record.disbursement.status)}</dd>

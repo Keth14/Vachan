@@ -77,7 +77,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
     'correct' | 'incorrect_after_explanation' | 'skipped'
   >('skipped');
   const [borrowerConfAt, setBorrowerConfAt] = useState<string | null>(null);
-  const [borrowerConfVia, setBorrowerConfVia] = useState<'voice' | 'tap'>('voice');
+  const [borrowerConfVia, setBorrowerConfVia] = useState<'voice' | 'tap' | 'typed'>('voice');
   const [sealedPkg, setSealedPkg] = useState<ExportPackage | null>(null);
   const [rejectionSource, setRejectionSource] = useState<'borrower' | 'lender'>('borrower');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -85,6 +85,11 @@ export const VoiceConversationFlow: React.FC<Props> = ({
   const sessionIdRef = useRef(`voice-${Date.now()}`);
   const agreementIdRef = useRef<string | null>(null);
   const voiceCtrlRef = useRef<VoiceController | null>(null);
+  const answersRef = useRef<number[]>([]);
+  const sealedOnceRef = useRef(false);
+  const borrowerConfirmationTextRef = useRef<string | undefined>();
+  const inputsRef = useRef({ voice: false, typed: false });
+  const handleSegmentRef = useRef<(text: string, via?: 'voice' | 'typed') => void>(() => {});
 
   const stageRef = useRef(stage);
   stageRef.current = stage;
@@ -157,15 +162,15 @@ export const VoiceConversationFlow: React.FC<Props> = ({
         },
         onInterimTranscript: (t) => setInterimText(t),
         onFinalTranscript: (text, ctx) => {
-          if (ctx.sessionId !== sessionIdRef.current || ctx.language !== langTagRef.current) {
+          if (ctx.sessionId !== sessionIdRef.current || ctx.language !== langTagRef.current || ctx.step !== makeContext(stageRef.current).step || ctx.role !== makeContext(stageRef.current).role) {
             return;
           }
-          handleSpokenSegment(text);
+          handleSegmentRef.current(text, 'voice');
         },
         onFallbackToTyped: (reason) => {
           setUnavailableReason(reason);
         },
-        onMissingVoiceOnce: () => {},
+        onMissingVoiceOnce: () => setErrorMsg(isHiRef.current ? 'इस डिवाइस पर बोलने की आवाज़ उपलब्ध नहीं है।' : 'Spoken prompts are unavailable on this device.'),
       },
     });
     voiceCtrlRef.current = ctrl;
@@ -187,8 +192,8 @@ export const VoiceConversationFlow: React.FC<Props> = ({
       ctrl.speak(msg, langTag, readingSpeed);
     } else {
       const disclosure = isHi
-        ? 'वचन आपकी बातचीत सुनकर लिखित रिकॉर्ड बनाता है। शुरू करने के लिए दोनों लोग नीचे सहमति दबाएँ।'
-        : 'Vachan listens to your conversation to build a written record. Both people, tap agree below to start talking.';
+        ? 'वचन आपकी बातचीत सुनकर लिखित रिकॉर्ड बनाता है। ब्राउज़र आवाज़ ऑनलाइन संसाधित कर सकता है। वचन ऑडियो नहीं रखता। शुरू करने के लिए दोनों लोग नीचे सहमति दबाएँ।'
+        : 'Vachan listens to your conversation to build a written record. Your browser may process speech online. Vachan does not save audio. Both people, tap agree below to start talking.';
       setSpokenNotice(disclosure);
       ctrl.speak(disclosure, langTag, readingSpeed);
     }
@@ -199,6 +204,28 @@ export const VoiceConversationFlow: React.FC<Props> = ({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const previousLanguageRef = useRef(langTag);
+  useEffect(() => {
+    if (previousLanguageRef.current === langTag) return;
+    previousLanguageRef.current = langTag;
+    if (stageRef.current === 'SEALED') return;
+    voiceCtrlRef.current?.invalidateContext();
+    setLastHeardText('');
+    setInterimText('');
+    if (['REVIEW', 'HANDOFF_BORROWER', 'COMPREHENSION', 'CONFIRM_BORROWER', 'HANDOFF_LENDER', 'CONFIRM_LENDER'].includes(stageRef.current)) {
+      answersRef.current = [];
+      borrowerConfAtRef.current = null;
+      setBorrowerConfAt(null);
+      borrowerConfirmationTextRef.current = undefined;
+      setComprehensionAttempts(0);
+      setComprehensionResult('skipped');
+      advanceAfterUnderstanding(understandingRef.current);
+    } else if (stageRef.current === 'LISTEN' || stageRef.current === 'CLARIFY') {
+      setIsPaused(true);
+      setSpokenNotice(isHiRef.current ? 'भाषा बदली गई। माइक्रोफ़ोन दबाकर जारी रखें।' : 'Language changed. Tap the microphone to continue.');
+    }
+  }, [langTag]);
 
   const computedSummary = (() => {
     const u = understanding;
@@ -217,6 +244,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
     try {
       const fin = calculateFinance({
         principalPaise: u.terms.principalPaise,
+        fixedRepaymentPaise: u.terms.fixedRepaymentPaise,
         rateBps: u.terms.rateBps,
         ratePeriod: u.terms.ratePeriod,
         method: u.terms.method,
@@ -229,25 +257,31 @@ export const VoiceConversationFlow: React.FC<Props> = ({
         principalPaise: u.terms.principalPaise,
         durationMonths: u.terms.durationMonths,
       };
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Unable to compute loan summary.');
+    } catch {
       return null;
     }
   })();
 
   const advanceAfterUnderstanding = (nextU: ConversationUnderstanding) => {
     const q = getNextClarificationQuestion(nextU, isHiRef.current ? 'hi' : 'en');
+    if (!q && nextU.lastError) {
+      setStage('CLARIFY');
+      setErrorMsg(isHiRef.current ? 'कृपया बदलाव फिर से बताइए।' : 'Please repeat the correction.');
+      speakPromptAndListen(isHiRef.current ? 'कृपया बदलाव फिर से बताइए।' : 'Please repeat the correction, or say the agreed terms again.', 'CLARIFY', true);
+      return;
+    }
     if (q) {
       setStage('CLARIFY');
-      const spoken = nextU.lastError ? `${nextU.lastError} ${q.text}` : q.text;
+      const spoken = nextU.lastError ? `${isHiRef.current ? 'मैं ठीक से समझ नहीं पाया।' : 'I did not catch that.'} ${q.text}` : q.text;
       if (nextU.lastError) {
-        setErrorMsg(nextU.lastError);
+        setErrorMsg(isHiRef.current ? 'मैं ठीक से समझ नहीं पाया।' : 'I did not catch that. Please repeat the relevant detail.');
       }
       speakPromptAndListen(spoken, 'CLARIFY', true, false);
     } else {
-      setStage('REVIEW');
+      try {
       const fin = calculateFinance({
         principalPaise: nextU.terms.principalPaise!,
+        fixedRepaymentPaise: nextU.terms.fixedRepaymentPaise,
         rateBps: nextU.terms.rateBps!,
         ratePeriod: nextU.terms.ratePeriod!,
         method: nextU.terms.method!,
@@ -259,22 +293,32 @@ export const VoiceConversationFlow: React.FC<Props> = ({
         borrowerName: nextU.parties.borrowerName!,
         principalPaise: nextU.terms.principalPaise!,
         totalPaise: fin.totalPaise,
+        fixedRepaymentPaise: nextU.terms.fixedRepaymentPaise,
         rateBps: nextU.terms.rateBps!,
         ratePeriod: nextU.terms.ratePeriod!,
         method: nextU.terms.method!,
         durationMonths: nextU.terms.durationMonths!,
         disbursementStatus: nextU.disbursementStatus!,
       });
+      setStage('REVIEW');
       speakPromptAndListen(summary, 'REVIEW', true, false);
+      } catch {
+        const next = { ...nextU, repaymentUnresolved: true };
+        understandingRef.current = next;
+        setUnderstanding(next);
+        setStage('CLARIFY');
+        speakPromptAndListen(isHiRef.current ? 'कुल वापसी की रकम फिर से बताइए।' : 'Please tell me the total amount to return again.', 'CLARIFY', true);
+      }
     }
   };
 
   const handleSeal = (
-    lenderVia: 'voice' | 'tap',
-    borVia: 'voice' | 'tap',
+    lenderVia: 'voice' | 'tap' | 'typed',
+    borVia: 'voice' | 'tap' | 'typed',
     borAt: string,
     compRes: 'correct' | 'incorrect_after_explanation' | 'skipped',
-    compAttempts: number
+    _compAttempts: number,
+    lenderText?: string
   ) => {
     const u = understandingRef.current;
     if (
@@ -290,6 +334,8 @@ export const VoiceConversationFlow: React.FC<Props> = ({
       return;
     }
     const lenAt = new Date().toISOString();
+    if (sealedOnceRef.current) return;
+    if (!borrowerConsent || !lenderConsent || !borrowerConfAtRef.current || stageRef.current !== 'CONFIRM_LENDER') { setErrorMsg('Both participants must confirm first.'); return; }
     let st = createInitialState(langTagRef.current, 'live');
     st = conversationReducer(st, {
       type: 'START_RECOVERY_CONSENT',
@@ -297,36 +343,30 @@ export const VoiceConversationFlow: React.FC<Props> = ({
       acceptedTerms: u.terms,
       disbursementStatus: u.disbursementStatus,
       language: langTagRef.current,
-      inputMode: borVia === 'voice' || lenderVia === 'voice' ? 'voice' : 'typed',
+      inputMode: (inputsRef.current.voice || borVia === 'voice' || lenderVia === 'voice') ? (inputsRef.current.typed || borVia !== 'voice' || lenderVia !== 'voice' ? 'mixed' : 'voice') : 'typed',
     });
     st = conversationReducer(st, { type: 'CONSENT_BORROWER' });
     st = conversationReducer(st, { type: 'CONSENT_LENDER' });
-    st = conversationReducer(st, { type: 'PROCEED_FROM_CONSENT', inputMode: 'voice' });
+    st = conversationReducer(st, { type: 'PROCEED_FROM_CONSENT', inputMode: st.inputMode === 'typed' ? 'typed' : 'voice' });
+    if (st.step !== 'REVIEW' || !st.reviewSnapshot) { setErrorMsg('Please review the agreement terms again.'); return; }
     const rev = st.reviewRevision;
     st = conversationReducer(st, { type: 'PROCEED_TO_BORROWER_HANDOFF', revision: rev });
     st = conversationReducer(st, { type: 'CONFIRM_BORROWER_HANDOFF', revision: rev });
 
-    if (compRes === 'skipped') {
+    for (const answerPaise of answersRef.current) {
+      st = conversationReducer(st, { type: 'SUBMIT_COMPREHENSION', answerPaise, revision: rev });
+    }
+    if (compRes === 'skipped' && st.step === 'COMPREHENSION') {
       st = conversationReducer(st, { type: 'SKIP_COMPREHENSION', revision: rev });
-    } else if (compRes === 'correct') {
-      st = conversationReducer(st, {
-        type: 'SUBMIT_COMPREHENSION',
-        answerPaise: st.reviewSnapshot!.computed.totalPaise,
-        revision: rev,
-      });
-    } else {
-      for (let i = 0; i < Math.max(3, compAttempts); i++) {
-        st = conversationReducer(st, {
-          type: 'SUBMIT_COMPREHENSION',
-          answerPaise: 0,
-          revision: rev,
-        });
-      }
+    }
+    if (st.step !== 'CONFIRM_BORROWER' || st.comprehension.result !== compRes) {
+      setErrorMsg('Please repeat the repayment check.'); return;
     }
 
     st = conversationReducer(st, {
       type: 'SUBMIT_BORROWER_CONFIRMATION',
-      decision: 'tap_agree',
+      decision: borVia === 'tap' ? 'tap_agree' : 'utterance',
+      text: borrowerConfirmationTextRef.current,
       at: borAt,
       via: borVia,
       revision: rev,
@@ -334,7 +374,8 @@ export const VoiceConversationFlow: React.FC<Props> = ({
     st = conversationReducer(st, { type: 'CONFIRM_LENDER_HANDOFF', revision: rev });
     st = conversationReducer(st, {
       type: 'SUBMIT_LENDER_CONFIRMATION',
-      decision: 'tap_agree',
+      decision: lenderVia === 'tap' ? 'tap_agree' : 'utterance',
+      text: lenderText,
       at: lenAt,
       via: lenderVia,
       revision: rev,
@@ -350,6 +391,8 @@ export const VoiceConversationFlow: React.FC<Props> = ({
     });
     const sealed = sealReviewedAgreement(st, agreementIdRef.current, lenAt);
     if (sealed.ok) {
+      sealedOnceRef.current = true;
+      stageRef.current = 'SEALED';
       voiceCtrlRef.current?.invalidateContext();
       setSealedPkg(sealed.pkg);
       setStage('SEALED');
@@ -363,16 +406,18 @@ export const VoiceConversationFlow: React.FC<Props> = ({
     }
   };
 
-  const handleSpokenSegment = (text: string) => {
+  const handleSpokenSegment = (text: string, via: 'voice' | 'typed' = 'voice') => {
     setErrorMsg(null);
     setLastHeardText(text);
     const curStage = stageRef.current;
+    if (curStage === 'LISTEN' || curStage === 'CLARIFY' || curStage === 'REVIEW') inputsRef.current[via] = true;
 
     if (curStage === 'LISTEN') {
       const nextU = processConversationSegment(understandingRef.current, text);
+      understandingRef.current = nextU;
       setUnderstanding(nextU);
       if (nextU.lastError) {
-        setErrorMsg(nextU.lastError);
+        setErrorMsg(isHiRef.current ? 'मैं ठीक से समझ नहीं पाया।' : 'I did not catch that. Please repeat the relevant detail.');
       }
       return;
     }
@@ -383,6 +428,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
         isHiRef.current ? 'hi' : 'en'
       );
       const nextU = processConversationSegment(understandingRef.current, text, q?.target);
+      understandingRef.current = nextU;
       setUnderstanding(nextU);
       advanceAfterUnderstanding(nextU);
       return;
@@ -399,6 +445,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
         return;
       }
       const nextU = processConversationSegment(understandingRef.current, text);
+      understandingRef.current = nextU;
       setUnderstanding(nextU);
       advanceAfterUnderstanding(nextU);
       return;
@@ -432,12 +479,16 @@ export const VoiceConversationFlow: React.FC<Props> = ({
       const uNow = understandingRef.current;
       const finNow = calculateFinance({
         principalPaise: uNow.terms.principalPaise!,
+        fixedRepaymentPaise: uNow.terms.fixedRepaymentPaise,
         rateBps: uNow.terms.rateBps!,
         ratePeriod: uNow.terms.ratePeriod!,
         method: uNow.terms.method!,
         durationMonths: uNow.terms.durationMonths!,
       });
       const total = finNow.totalPaise;
+      answersRef.current.push(paise);
+      const nextAttempts = answersRef.current.length;
+      setComprehensionAttempts(nextAttempts);
       if (Math.abs(paise - total) <= 100) {
         setComprehensionResult('correct');
         setStage('CONFIRM_BORROWER');
@@ -446,9 +497,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
           : `That is right. ${uNow.parties.borrowerName}, do you agree to these terms? Please say yes or no.`;
         speakPromptAndListen(msg, 'CONFIRM_BORROWER', true, false);
       } else {
-        const nextAttempts = comprehensionAttempts + 1;
-        setComprehensionAttempts(nextAttempts);
-        if (nextAttempts >= 2) {
+        if (nextAttempts >= 3) {
           setComprehensionResult('incorrect_after_explanation');
           setStage('CONFIRM_BORROWER');
           const msg = isHiRef.current
@@ -470,7 +519,8 @@ export const VoiceConversationFlow: React.FC<Props> = ({
       if (consent.intent === 'yes') {
         const at = new Date().toISOString();
         setBorrowerConfAt(at);
-        setBorrowerConfVia('voice');
+        setBorrowerConfVia(via);
+        borrowerConfirmationTextRef.current = text;
         setStage('HANDOFF_LENDER');
         const msg = isHiRef.current
           ? `अब फ़ोन ${understandingRef.current.parties.lenderName} को दें।`
@@ -493,11 +543,12 @@ export const VoiceConversationFlow: React.FC<Props> = ({
       const consent = interpretConsent(text);
       if (consent.intent === 'yes') {
         handleSeal(
-          'voice',
+          via,
           borrowerConfViaRef.current,
           borrowerConfAtRef.current ?? new Date().toISOString(),
           compResultRef.current,
-          compAttemptsRef.current
+          compAttemptsRef.current,
+          text
         );
       } else if (consent.intent === 'no') {
         setRejectionSource('lender');
@@ -511,6 +562,8 @@ export const VoiceConversationFlow: React.FC<Props> = ({
       }
     }
   };
+
+  handleSegmentRef.current = handleSpokenSegment;
 
   const startListeningNow = () => {
     setIsPaused(false);
@@ -536,7 +589,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
     if (stage === 'START') {
       if (unavailableReason) {
         setUnavailableReason(null);
-        voiceCtrlRef.current?.handleOrbTap(makeContext('START'));
+        if (borrowerConsent && lenderConsent) startListeningNow();
         return;
       }
       if (borrowerConsent && lenderConsent) {
@@ -547,7 +600,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
       return;
     }
     if (stage === 'LISTEN') {
-      if (isPaused) {
+      if (isPaused || orbState !== 'listening') {
         setIsPaused(false);
         voiceCtrlRef.current?.startListening(makeContext('LISTEN'), { continuous: true });
       } else {
@@ -557,6 +610,15 @@ export const VoiceConversationFlow: React.FC<Props> = ({
       return;
     }
     voiceCtrlRef.current?.handleOrbTap(makeContext(stage));
+  };
+
+  const interruptSpeech = () => {
+    const ctrl = voiceCtrlRef.current;
+    if (!ctrl || ctrl.getState() !== 'speaking') return;
+    ctrl.stopSpeaking();
+    if (!isPausedRef.current && ['LISTEN', 'CLARIFY', 'REVIEW', 'COMPREHENSION', 'CONFIRM_BORROWER', 'CONFIRM_LENDER'].includes(stageRef.current)) {
+      ctrl.startListening(makeContext(stageRef.current), { continuous: stageRef.current === 'LISTEN' });
+    }
   };
 
   const handleBorrowerHandoffTap = () => {
@@ -579,9 +641,10 @@ export const VoiceConversationFlow: React.FC<Props> = ({
   const handleFallbackSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!fallbackInput.trim()) return;
+    voiceCtrlRef.current?.invalidateContext();
     const txt = fallbackInput.trim();
     setFallbackInput('');
-    handleSpokenSegment(txt);
+    handleSpokenSegment(txt, 'typed');
   };
 
   if (stage === 'SEALED' && sealedPkg) {
@@ -641,7 +704,9 @@ export const VoiceConversationFlow: React.FC<Props> = ({
   if (understanding.terms.durationMonths !== undefined) {
     understoodChips.push(`${understanding.terms.durationMonths} ${isHi ? 'महीने' : 'months'}`);
   }
-  if (understanding.terms.rateBps !== undefined) {
+  if (understanding.terms.fixedRepaymentPaise !== undefined) {
+    understoodChips.push(`${isHi ? 'कुल वापसी' : 'Total to return'}: ${formatINR(understanding.terms.fixedRepaymentPaise)}`);
+  } else if (understanding.terms.rateBps !== undefined) {
     understoodChips.push(
       understanding.terms.rateBps === 0
         ? isHi ? '0% ब्याज' : 'No interest'
@@ -718,7 +783,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
               className="vachan-secondary-btn"
               onClick={() => {
                 setUnavailableReason(null);
-                voiceCtrlRef.current?.handleOrbTap(makeContext('START'));
+                if (borrowerConsent && lenderConsent) startListeningNow();
               }}
             >
               {isHi ? 'माइक्रोफ़ोन पुनः आज़माएँ' : 'Retry microphone'}
@@ -777,6 +842,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
               className="vachan-secondary-btn"
               onClick={() => {
                 const nextU = resolveUnderstandingConflict(understanding, 'keep_existing');
+                understandingRef.current = nextU;
                 setUnderstanding(nextU);
                 advanceAfterUnderstanding(nextU);
               }}
@@ -788,6 +854,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
               className="vachan-secondary-btn"
               onClick={() => {
                 const nextU = resolveUnderstandingConflict(understanding, 'use_proposed');
+                understandingRef.current = nextU;
                 setUnderstanding(nextU);
                 advanceAfterUnderstanding(nextU);
               }}
@@ -851,6 +918,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
               onClick={() => {
                 setBorrowerConfAt(new Date().toISOString());
                 setBorrowerConfVia('tap');
+                borrowerConfirmationTextRef.current = undefined;
                 setStage('HANDOFF_LENDER');
                 const msg = isHi
                   ? `अब फ़ोन ${understanding.parties.lenderName} को दें।`
@@ -920,7 +988,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
           <button
             type="button"
             className="vachan-secondary-btn"
-            onClick={() => voiceCtrlRef.current?.stopSpeaking()}
+            onClick={interruptSpeech}
           >
             ⏹ {isHi ? 'बोलना रोकें' : 'Stop speaking'}
           </button>
@@ -932,6 +1000,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
           onClick={() => {
             const next = !isMuted;
             setIsMuted(next);
+            if (next) interruptSpeech();
             voiceCtrlRef.current?.setMuted(next);
           }}
         >
@@ -942,7 +1011,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
         <button
           type="button"
           className="vachan-link-btn"
-          onClick={() => voiceCtrlRef.current?.speak(spokenNotice, langTag, readingSpeed)}
+          onClick={() => speakPromptAndListen(spokenNotice, stage, ['LISTEN', 'CLARIFY', 'REVIEW', 'COMPREHENSION', 'CONFIRM_BORROWER', 'CONFIRM_LENDER'].includes(stage), stage === 'LISTEN')}
         >
           {isHi ? 'फिर सुनें' : 'Repeat'}
         </button>

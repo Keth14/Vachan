@@ -27,6 +27,7 @@ export type InterestMethod = 'simple' | 'compound_monthly' | 'none';
 
 export interface FinanceInput {
   principalPaise: number;
+  fixedRepaymentPaise?: number;
   rateBps: number;
   ratePeriod: RatePeriod;
   method: InterestMethod;
@@ -85,6 +86,14 @@ export function validateFinanceInput(input: FinanceInput): void {
     );
   }
 
+  if (input.fixedRepaymentPaise !== undefined) {
+    if (!Number.isSafeInteger(input.fixedRepaymentPaise) || input.fixedRepaymentPaise < principalPaise ||
+        rateBps !== 0 || ratePeriod !== 'none' || method !== 'none') {
+      throw new FinanceValidationError('Fixed repayment must be at least the principal, with no separate percentage terms.');
+    }
+    return;
+  }
+
   if (rateBps === 0) {
     if (ratePeriod !== 'none' || method !== 'none') {
       throw new FinanceValidationError(
@@ -107,6 +116,10 @@ export function validateFinanceInput(input: FinanceInput): void {
 
 export function calculateFinance(input: FinanceInput): FinanceResult {
   validateFinanceInput(input);
+  if (input.fixedRepaymentPaise !== undefined) {
+    return { totalPaise: input.fixedRepaymentPaise, interestPaise: input.fixedRepaymentPaise - input.principalPaise,
+      comparisons: { yearlySimplePercent: 'N/A', effectiveYearlyCompoundPercent: 'N/A' } };
+  }
 
   const P = new FinanceDecimal(input.principalPaise);
   const r = new FinanceDecimal(input.rateBps).dividedBy(10000);

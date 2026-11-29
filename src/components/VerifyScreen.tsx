@@ -216,7 +216,9 @@ export const VerifyScreen: React.FC<Props> = ({ language, initialPackage, onBack
               <div className="vachan-review-row">
                 <dt>{isHi ? 'ब्याज दर व तरीका' : 'Rate & method'}</dt>
                 <dd>
-                  {validDetails.record.terms.rateBps === 0
+                  {validDetails.record.terms.fixedRepaymentPaise !== undefined
+                    ? (isHi ? 'तय वापसी रकम' : 'Fixed repayment amount')
+                    : validDetails.record.terms.rateBps === 0
                     ? '0% (zero interest)'
                     : `${validDetails.record.terms.rateBps / 100}% / ${validDetails.record.terms.ratePeriod} (${validDetails.record.terms.method})`}
                 </dd>

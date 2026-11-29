@@ -151,6 +151,7 @@ function buildReviewSnapshot(
   try {
     const fin = calculateFinance({
       principalPaise: terms.principalPaise,
+      ...(terms.fixedRepaymentPaise !== undefined ? { fixedRepaymentPaise: terms.fixedRepaymentPaise } : {}),
       rateBps: terms.rateBps,
       ratePeriod: terms.ratePeriod,
       method: terms.method,
@@ -163,6 +164,7 @@ function buildReviewSnapshot(
     };
     const fullTerms = {
       principalPaise: terms.principalPaise,
+      ...(terms.fixedRepaymentPaise !== undefined ? { fixedRepaymentPaise: terms.fixedRepaymentPaise } : {}),
       rateBps: terms.rateBps,
       ratePeriod: terms.ratePeriod,
       method: terms.method,
@@ -239,6 +241,7 @@ function applyStructuredFieldValue(
     if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0 || value > 10000) {
       return { ok: false, error: 'Interest rate must be between 0% and 100%' };
     }
+    delete updated.fixedRepaymentPaise;
     const prevRate = terms.rateBps;
     updated.rateBps = value;
     if (value === 0) {

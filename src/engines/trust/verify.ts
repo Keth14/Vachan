@@ -123,11 +123,11 @@ export function verifyPackage(input: unknown): VerifyResult {
     }
 
     // Check 4: Supported schema version (checked BEFORE strict record schema)
-    if (parsed.record.schema !== SUPPORTED_SCHEMA) {
+    if (parsed.record.schema !== SUPPORTED_SCHEMA && parsed.record.schema !== 'vachan.agreement/0.2') {
       return {
         valid: false,
         code: 'E_SCHEMA_VERSION',
-        message: `Unsupported schema version: '${parsed.record.schema}'. Expected '${SUPPORTED_SCHEMA}'`,
+        message: `Unsupported schema version: '${parsed.record.schema}'. Expected '${SUPPORTED_SCHEMA}' or 'vachan.agreement/0.2'`,
       };
     }
 

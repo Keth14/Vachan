@@ -1,3 +1,4 @@
+import { readRepayment, readBarePrincipal } from './repayment';
 import { extractTerms, detectContradictions } from '../language';
 import { formatINR, amountToWords } from './formatting';
 import { normalizeAndValidateName } from './reducer';
@@ -33,6 +34,7 @@ export interface ConversationUnderstanding {
   disbursementStatus?: DisbursementStatus;
   pendingConflict?: ConversationConflict;
   lastError?: string;
+  repaymentUnresolved?: boolean;
 }
 
 export function createEmptyUnderstanding(): ConversationUnderstanding {
@@ -217,7 +219,7 @@ export function extractDisbursementFromUtterance(
     };
   }
   if (
-    /\b(not\s+yet|haven't\s+received|hasn't\s+received|not\s+received|will\s+receive\s+later|later)\b/i.test(
+    /\b(not\s+yet|haven't\s+received|hasn't\s+received|not\s+received|will\s+receive\s+later)\b/i.test(
       lower
     ) ||
     /(अभी\s+नहीं\s+मिला|नहीं\s+मिला|बाद\s+में\s+मिलेगा)/u.test(text)
@@ -269,6 +271,7 @@ export function processConversationSegment(
     disbursementStatus: current.disbursementStatus,
     pendingConflict: current.pendingConflict,
     lastError: undefined,
+    repaymentUnresolved: current.repaymentUnresolved,
   };
 
   // Pure conversational acknowledgements ("That's fine", "Okay", "ठीक है") do not mutate terms
@@ -314,13 +317,11 @@ export function processConversationSegment(
   if (next.parties.pendingNames && next.parties.pendingNames.length === 2) {
     const [n1, n2] = next.parties.pendingNames;
     if (next.parties.lenderName && !next.parties.borrowerName) {
-      const other = n1.toLowerCase() === next.parties.lenderName.toLowerCase() ? n2 : n1;
-      next.parties.borrowerName = other;
-      next.parties.pendingNames = undefined;
+      const other = n1.toLowerCase() === next.parties.lenderName.toLowerCase() ? n2 : n2.toLowerCase() === next.parties.lenderName.toLowerCase() ? n1 : undefined;
+      if (other) { next.parties.borrowerName = other; next.parties.pendingNames = undefined; }
     } else if (next.parties.borrowerName && !next.parties.lenderName) {
-      const other = n1.toLowerCase() === next.parties.borrowerName.toLowerCase() ? n2 : n1;
-      next.parties.lenderName = other;
-      next.parties.pendingNames = undefined;
+      const other = n1.toLowerCase() === next.parties.borrowerName.toLowerCase() ? n2 : n2.toLowerCase() === next.parties.borrowerName.toLowerCase() ? n1 : undefined;
+      if (other) { next.parties.lenderName = other; next.parties.pendingNames = undefined; }
     }
   }
 
@@ -346,19 +347,28 @@ export function processConversationSegment(
       ? expectedTarget
       : undefined;
 
-  let termInput = text.replace(/[.,!?।]+/g, ' ').replace(/\s+/g, ' ').trim();
+  // Preserve decimal points and digit grouping. Treat a bare monetary response as a total, not a percentage.
+  const barePrincipal = readBarePrincipal(text);
+  const repayment = readRepayment(text, expectedTarget === 'rate', next.terms.principalPaise ?? barePrincipal);
+  if (repayment.error) {
+    next.repaymentUnresolved = true;
+    next.lastError = repayment.error;
+    return next;
+  }
+  let termInput = repayment.rest.replace(/[!?।]/g, ' ').replace(/(?<!\d)[.,]|[.,](?!\d)/g, ' ').replace(/\s+/g, ' ').trim();
   if (
     !/\d|\bpercent\b|%/i.test(termInput) &&
-    /\b(?:no\s+(?:extra\s+|additional\s+)?interest|without\s+(?:any\s+)?interest|just\s+the\s+(?:money|amount)\s+borrowed)\b/i.test(
+    /\b(?:no\s+(?:extra\s+|additional\s+)?interest|without\s+(?:any\s+)?interest|just\s+the\s+(?:money|amount)\s+borrowed|return\s+exactly\s+what\s+i\s+gave\s+you|return\s+the\s+same\s+amount)\b/i.test(
       termInput
     )
   ) {
     termInput = termInput.replace(
-      /\b(?:no\s+(?:extra\s+|additional\s+)?interest|without\s+(?:any\s+)?interest|just\s+the\s+(?:money|amount)\s+borrowed)\b/gi,
+      /\b(?:no\s+(?:extra\s+|additional\s+)?interest|without\s+(?:any\s+)?interest|just\s+the\s+(?:money|amount)\s+borrowed|return\s+exactly\s+what\s+i\s+gave\s+you|return\s+the\s+same\s+amount)\b/gi,
       'zero interest'
     );
   }
-  const extracted = extractTerms(termInput, { expectedField });
+  const extracted = extractTerms(termInput, { expectedField: repayment.total !== undefined || expectedField === 'rate' && !/%|percent|प्रतिशत|सैकड़ा|saikda|saikra/i.test(termInput) ? undefined : expectedField });
+  if (barePrincipal !== undefined && extracted.principalPaise === undefined && !extracted.errors.length && !extracted.ambiguities.length) extracted.principalPaise = barePrincipal;
 
   if (extracted.unsupportedUnits.length > 0) {
     next.lastError =
@@ -366,15 +376,36 @@ export function processConversationSegment(
     return next;
   }
   if (extracted.errors.length > 0) {
+    if (repayment.total !== undefined || expectedTarget === 'rate') next.repaymentUnresolved = true;
     next.lastError = extracted.errors[0].message;
     return next;
   }
   if (extracted.ambiguities.length > 0) {
+    if (repayment.total !== undefined || expectedTarget === 'rate') next.repaymentUnresolved = true;
     next.lastError = extracted.ambiguities[0].reason;
     return next;
   }
 
-  const contradictions = detectContradictions(next.terms, extracted);
+  if (repayment.total !== undefined) {
+    const principal = extracted.principalPaise ?? next.terms.principalPaise;
+    if ((principal !== undefined && repayment.total < principal) || extracted.rateBps !== undefined ||
+        (next.terms.rateBps !== undefined && next.terms.fixedRepaymentPaise === undefined && !next.repaymentUnresolved)) {
+      next.repaymentUnresolved = true;
+      next.lastError = 'Please state the final total to return, or the agreed percentage.';
+      return next;
+    }
+    if (next.terms.fixedRepaymentPaise !== undefined && next.terms.fixedRepaymentPaise !== repayment.total && !next.repaymentUnresolved) {
+      next.pendingConflict = { field: 'fixedRepaymentPaise', existingValue: next.terms.fixedRepaymentPaise, proposedValue: repayment.total };
+      return next;
+    }
+  }
+  if (extracted.rateBps !== undefined && next.terms.fixedRepaymentPaise !== undefined && !next.repaymentUnresolved) {
+    next.repaymentUnresolved = true;
+    next.lastError = 'Please state the final total to return, or the agreed percentage.';
+    return next;
+  }
+  const comparisonTerms = next.repaymentUnresolved && extracted.rateBps !== undefined ? { ...next.terms, rateBps: undefined, ratePeriod: undefined, method: undefined } : next.terms;
+  const contradictions = detectContradictions(comparisonTerms, extracted);
   if (contradictions.hasContradiction && contradictions.contradictions.length > 0) {
     const c = contradictions.contradictions[0];
     next.pendingConflict = {
@@ -389,7 +420,21 @@ export function processConversationSegment(
     next.terms.principalPaise = extracted.principalPaise;
     extractedAnything = true;
   }
+  if (repayment.total !== undefined) {
+    next.terms.fixedRepaymentPaise = repayment.total;
+    next.terms.rateBps = 0;
+    next.terms.ratePeriod = 'none';
+    next.terms.method = 'none';
+    next.repaymentUnresolved = false;
+    extractedAnything = true;
+  }
   if (extracted.rateBps !== undefined) {
+    delete next.terms.fixedRepaymentPaise;
+    if (next.repaymentUnresolved) {
+      delete next.terms.ratePeriod;
+      delete next.terms.method;
+    }
+    next.repaymentUnresolved = false;
     next.terms.rateBps = extracted.rateBps;
     extractedAnything = true;
   }
@@ -452,7 +497,7 @@ export function getNextClarificationQuestion(
     const c = u.pendingConflict;
     let existingLabel = String(c.existingValue);
     let proposedLabel = String(c.proposedValue);
-    if (c.field === 'principalPaise') {
+    if (c.field === 'principalPaise' || c.field === 'fixedRepaymentPaise') {
       existingLabel = formatINR(Number(c.existingValue));
       proposedLabel = formatINR(Number(c.proposedValue));
     } else if (c.field === 'rateBps') {
@@ -509,12 +554,12 @@ export function getNextClarificationQuestion(
     };
   }
 
-  if (u.terms.rateBps === undefined) {
+  if (u.repaymentUnresolved || (u.terms.fixedRepaymentPaise !== undefined && u.terms.fixedRepaymentPaise < u.terms.principalPaise!) || u.terms.rateBps === undefined) {
     return {
       target: 'rate',
       text: isHi
-        ? 'क्या उधार लेने वाला सिर्फ़ उतनी ही रकम लौटाएगा, या कुछ ब्याज भी लगेगा? अगर ब्याज है तो प्रति सौ रुपये कितना लगेगा?'
-        : 'Will the borrower return just the money borrowed, or will there be extra interest? If there is interest, how much per hundred rupees?',
+        ? 'कुल कितने रुपये वापस देने हैं?'
+        : 'How much will be returned in total, including any extra interest?',
     };
   }
 
@@ -566,6 +611,7 @@ export function buildSpokenAgreementSummary(params: {
   borrowerName: string;
   principalPaise: number;
   totalPaise: number;
+  fixedRepaymentPaise?: number;
   rateBps: number;
   ratePeriod: 'month' | 'year' | 'none';
   method: 'simple' | 'compound_monthly' | 'none';
@@ -587,23 +633,23 @@ export function buildSpokenAgreementSummary(params: {
 
   if (lang === 'hi') {
     const interestLine =
-      rateBps === 0
+      params.fixedRepaymentPaise !== undefined ? 'वापसी की कुल रकम तय है। कोई अलग प्रतिशत तय नहीं हुआ है।' : rateBps === 0
         ? 'इस पर कोई अतिरिक्त ब्याज नहीं है।'
         : `ब्याज दर ${rateBps / 100} प्रतिशत ${ratePeriod === 'month' ? 'प्रति माह' : 'प्रति वर्ष'} (${method === 'simple' ? 'साधारण ब्याज' : 'चक्रवृद्धि मासिक'}) है।`;
     const disbLine =
       disbursementStatus === 'received_in_full'
         ? `${borrowerName} को पूरा पैसा मिल चुका है।`
         : `${borrowerName} को पैसा अभी मिलना बाकी है।`;
-    return `${lenderName}, ${borrowerName} को ${amountToWords(principalPaise, 'hi')} दे रहे हैं। ${borrowerName} ${durationMonths} महीने बाद कुल ${amountToWords(totalPaise, 'hi')} लौटाएँगे। ${interestLine} ${disbLine} क्या यह सारी जानकारी सही है?`;
+    return `${lenderName}, ${borrowerName} को ${amountToWords(principalPaise, 'hi')} दे रहे हैं। ${borrowerName} ${durationMonths} महीने बाद कुल ${amountToWords(totalPaise, 'hi')} लौटाएँगे। ${interestLine} ${disbLine} वापसी की अवधि पूरा पैसा मिलने के बाद शुरू होती है। क्या यह सारी जानकारी सही है?`;
   }
 
   const interestLine =
-    rateBps === 0
+    params.fixedRepaymentPaise !== undefined ? 'The total repayment is fixed. No separate percentage was agreed.' : rateBps === 0
       ? 'There is no additional interest.'
       : `The interest is ${rateBps / 100} percent per ${ratePeriod} (${method === 'simple' ? 'simple interest' : 'compound monthly'}).`;
   const disbLine =
     disbursementStatus === 'received_in_full'
       ? `${borrowerName} has already received the money in full.`
       : `${borrowerName} has not yet received the money.`;
-  return `${lenderName} is lending ${borrowerName} ${amountToWords(principalPaise, 'en')}. ${borrowerName} will return ${amountToWords(totalPaise, 'en')} after ${durationMonths} months. ${interestLine} ${disbLine} Is this information correct?`;
+  return `${lenderName} is lending ${borrowerName} ${amountToWords(principalPaise, 'en')}. ${borrowerName} will return ${amountToWords(totalPaise, 'en')} after ${durationMonths} months. ${interestLine} ${disbLine} The repayment period starts when the full amount is received. Is this information correct?`;
 }

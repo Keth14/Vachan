@@ -16,6 +16,7 @@ export const DRAFT_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 const DraftTermsSchema = z
   .object({
     principalPaise: z.number().int().min(10000).max(1000000000).optional(),
+    fixedRepaymentPaise: z.number().int().min(10000).max(Number.MAX_SAFE_INTEGER).optional(),
     rateBps: z.number().int().min(0).max(10000).optional(),
     ratePeriod: z.enum(['month', 'year', 'none']).optional(),
     method: z.enum(['simple', 'compound_monthly', 'none']).optional(),
@@ -23,6 +24,9 @@ const DraftTermsSchema = z
   })
   .strict()
   .superRefine((t, ctx) => {
+    if (t.fixedRepaymentPaise !== undefined && (t.principalPaise === undefined || t.fixedRepaymentPaise < t.principalPaise || t.rateBps !== 0 || t.method !== 'none' || t.ratePeriod !== 'none')) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Invalid fixed repayment draft' });
+    }
     if (t.rateBps === 0) {
       if (t.ratePeriod !== undefined && t.ratePeriod !== 'none') {
         ctx.addIssue({
@@ -154,6 +158,7 @@ export function buildDraftFromState(
       borrowerName: state.parties.borrowerName,
     },
     acceptedTerms: {
+      ...(state.acceptedTerms.fixedRepaymentPaise !== undefined ? { fixedRepaymentPaise: state.acceptedTerms.fixedRepaymentPaise } : {}),
       ...(state.acceptedTerms.principalPaise !== undefined
         ? { principalPaise: state.acceptedTerms.principalPaise }
         : {}),

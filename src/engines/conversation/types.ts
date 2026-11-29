@@ -32,6 +32,7 @@ export type ComprehensionResultValue = 'correct' | 'incorrect_after_explanation'
 
 export interface DraftTerms {
   principalPaise?: number;
+  fixedRepaymentPaise?: number;
   rateBps?: number;
   ratePeriod?: RatePeriod;
   method?: InterestMethod;
@@ -53,6 +54,7 @@ export interface ReviewSnapshot {
   };
   terms: {
     principalPaise: number;
+    fixedRepaymentPaise?: number;
     rateBps: number;
     ratePeriod: RatePeriod;
     method: InterestMethod;

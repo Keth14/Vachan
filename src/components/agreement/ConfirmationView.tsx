@@ -28,7 +28,7 @@ export const ConfirmationView: React.FC<Props> = ({ role, state, dispatch, onSea
   const lenderAlreadyConfirmed = role === 'lender' && Boolean(state.confirmations.lender);
 
   const rateText =
-    snap.terms.rateBps === 0
+    snap.terms.fixedRepaymentPaise !== undefined ? (isHi ? 'तय रकम' : 'fixed repayment') : snap.terms.rateBps === 0
       ? isHi ? '0% (बिना ब्याज)' : '0% (zero interest)'
       : `${snap.terms.rateBps / 100}% ${
           snap.terms.ratePeriod === 'month'
@@ -37,7 +37,7 @@ export const ConfirmationView: React.FC<Props> = ({ role, state, dispatch, onSea
         }`;
 
   const methodText =
-    snap.terms.method === 'none'
+    snap.terms.fixedRepaymentPaise !== undefined ? (isHi ? 'कोई अलग दर नहीं' : 'no separate percentage agreed') : snap.terms.method === 'none'
       ? isHi ? 'कोई ब्याज नहीं' : 'no interest'
       : snap.terms.method === 'simple'
         ? isHi ? 'साधारण ब्याज' : 'simple interest'

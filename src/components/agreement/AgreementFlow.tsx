@@ -223,7 +223,9 @@ export const AgreementFlow: React.FC<Props> = ({
         const isBor = state.step === 'CONFIRM_BORROWER';
         const name = isBor ? snap.parties.borrower.name : snap.parties.lender.name;
         const rateText =
-          snap.terms.rateBps === 0
+          snap.terms.fixedRepaymentPaise !== undefined
+            ? (isHi ? 'तय वापसी रकम' : 'Fixed repayment; no separate percentage agreed')
+            : snap.terms.rateBps === 0
             ? isHi ? '0 प्रतिशत' : '0 percent'
             : `${snap.terms.rateBps / 100}% ${snap.terms.ratePeriod === 'month' ? (isHi ? 'प्रति माह' : 'per month') : (isHi ? 'प्रति वर्ष' : 'per year')}`;
         const methodText =

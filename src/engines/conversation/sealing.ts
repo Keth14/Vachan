@@ -54,6 +54,7 @@ export function sealReviewedAgreement(
     // Recompute finance independently
     const fin = calculateFinance({
       principalPaise: snap.terms.principalPaise,
+      ...(snap.terms.fixedRepaymentPaise !== undefined ? { fixedRepaymentPaise: snap.terms.fixedRepaymentPaise } : {}),
       rateBps: snap.terms.rateBps,
       ratePeriod: snap.terms.ratePeriod,
       method: snap.terms.method,
@@ -91,7 +92,7 @@ export function sealReviewedAgreement(
     }
 
     const record: AgreementRecord = {
-      schema: 'vachan.agreement/0.1',
+      schema: snap.terms.fixedRepaymentPaise !== undefined ? 'vachan.agreement/0.2' : 'vachan.agreement/0.1',
       agreementId,
       mode: state.mode,
       createdAt,

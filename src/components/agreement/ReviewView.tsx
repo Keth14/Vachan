@@ -92,6 +92,7 @@ export const ReviewView: React.FC<Props> = ({ state, dispatch }) => {
   };
 
   const formatRateDisplay = () => {
+    if (state.acceptedTerms.fixedRepaymentPaise !== undefined) return `${isHi ? 'तय वापसी रकम' : 'Fixed repayment'}: ${formatINR(state.acceptedTerms.fixedRepaymentPaise)}`;
     const bps = state.acceptedTerms.rateBps ?? 0;
     if (bps === 0) return isHi ? '0% (बिना ब्याज)' : '0% (Zero interest)';
     const period =
@@ -377,7 +378,7 @@ export const ReviewView: React.FC<Props> = ({ state, dispatch }) => {
 
           <p className="vachan-prose">{appA.realityAssumption}</p>
 
-          <div className="vachan-comparison-box">
+          {snap.terms.fixedRepaymentPaise === undefined && <div className="vachan-comparison-box">
             <span className="vachan-comp-badge">
               {isHi ? 'केवल तुलना, सहमति नहीं (Comparison, not agreed)' : 'Comparison, not agreed'}
             </span>
@@ -391,7 +392,7 @@ export const ReviewView: React.FC<Props> = ({ state, dispatch }) => {
                 <strong>{snap.computed.comparisons.effectiveYearlyCompoundPercent}%</strong>
               </span>
             </div>
-          </div>
+          </div>}
         </div>
       )}
 

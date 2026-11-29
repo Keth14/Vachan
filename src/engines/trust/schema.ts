@@ -75,6 +75,7 @@ export const TermsSchema = z
       .int()
       .min(10000, 'Principal must be at least ₹100 (10,000 paise)')
       .max(1000000000, 'Principal must be at most ₹1,00,00,000 (1 crore paise)'),
+    fixedRepaymentPaise: z.number().int().min(10000).max(Number.MAX_SAFE_INTEGER).optional(),
     rateBps: z
       .number()
       .int()
@@ -92,6 +93,9 @@ export const TermsSchema = z
   })
   .strict()
   .superRefine((terms, ctx) => {
+    if (terms.fixedRepaymentPaise !== undefined && (terms.fixedRepaymentPaise < terms.principalPaise || terms.rateBps !== 0 || terms.ratePeriod !== 'none' || terms.method !== 'none')) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Invalid fixed repayment terms', path: ['fixedRepaymentPaise'] });
+    }
     if (terms.rateBps === 0) {
       if (terms.ratePeriod !== 'none') {
         ctx.addIssue({
@@ -177,7 +181,7 @@ const UUID_V4_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[
 
 export const AgreementRecordSchema = z
   .object({
-    schema: z.literal('vachan.agreement/0.1'),
+    schema: z.enum(['vachan.agreement/0.1', 'vachan.agreement/0.2']),
     agreementId: z.string().regex(UUID_V4_REGEX, 'agreementId must be lowercase UUID v4'),
     mode: z.enum(['live', 'demo']),
     createdAt: z.string().datetime(),
@@ -197,6 +201,9 @@ export const AgreementRecordSchema = z
   })
   .strict()
   .superRefine((record, ctx) => {
+    if ((record.schema === 'vachan.agreement/0.2') !== (record.terms.fixedRepaymentPaise !== undefined)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Fixed repayment requires schema 0.2', path: ['schema'] });
+    }
     // If language is en-IN, ensure English constants are used
     if (record.language === 'en-IN') {
       if (record.notRecorded !== APPROVED_NOT_RECORDED_EN) {

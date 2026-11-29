@@ -187,3 +187,7 @@ Bundled fonts (`Noto Sans`, `Noto Sans Devanagari`) are licensed under the SIL O
   - Removed development-stage badges from the public Home screen.
   - Added automatic `prefers-color-scheme: dark` theme in [`src/design-system/tokens.css`](./src/design-system/tokens.css) (`#121D17` canvas, `#1B2B23` surface, `#EDE9DD` ink, `#93D2B5` primary, decorative `#C38D54` accent).
   - Calm `350ms` transitions, breathing voice orb states, `>= 18px` base typography, `>= 44x44px` touch targets, and `prefers-reduced-motion` support.
+
+### Fixed repayment (conversation-first revision)
+
+The voice conversation accepts an explicitly stated total, for example “I gave you 2,000, you give me back 2,200”, or a stated extra amount, such as “extra 500”. These create a fixed-repayment record (`vachan.agreement/0.2`), rather than inventing a percentage. The original `0.1` records remain verifiable. In 0.2 the `fixedRepaymentPaise` field is authoritative; the legacy rate/method fields are zero/none placeholders and do not mean the loan has no extra cost. The finance engine independently computes the difference, and the signed record binds the fixed amount. This is a bounded phrase-based interpreter, not unrestricted semantic understanding. Physical microphone performance still requires device testing.
