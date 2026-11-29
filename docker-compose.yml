@@ -22,6 +22,17 @@ services:
       VACHAN_AI_BASE_URL: ${VACHAN_AI_BASE_URL:-http://model:11434}
       VACHAN_AI_MODEL: ${VACHAN_AI_MODEL:-qwen3:4b-instruct}
       VACHAN_AI_API_KEY: ${VACHAN_AI_API_KEY:-}
+      VACHAN_STT_PROVIDER: ${VACHAN_STT_PROVIDER:-local}
+      VACHAN_STT_BASE_URL: ${VACHAN_STT_BASE_URL:-http://speech:3002}
+      VACHAN_STT_MODEL: ${VACHAN_STT_MODEL:-}
+      VACHAN_STT_API_KEY: ${VACHAN_STT_API_KEY:-}
+    restart: unless-stopped
+  speech:
+    build: ./asr
+    environment:
+      VACHAN_WHISPER_MODEL: ${VACHAN_WHISPER_MODEL:-small}
+    volumes:
+      - vachan-speech-models:/models
     restart: unless-stopped
   model:
     image: ollama/ollama:0.11.10
@@ -44,3 +55,4 @@ services:
     restart: "no"
 volumes:
   vachan-models:
+  vachan-speech-models:

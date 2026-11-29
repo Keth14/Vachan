@@ -26,6 +26,7 @@ import { generateAgreementId } from '../../engines/trust/id';
 import type { ExportPackage } from '../../engines/trust/schema';
 import { SealedView } from '../agreement/SealedView';
 import { extractSemantic, getSemanticStatus, type SemanticStatus, type SemanticTurn } from '../../engines/conversation/semantic';
+import { transcribeRecordedAudio } from '../../engines/voice/recordedInput';
 
 export type VoiceStage =
   | 'START'
@@ -85,6 +86,9 @@ export const VoiceConversationFlow: React.FC<Props> = ({
   const [semanticStatus, setSemanticStatus] = useState<SemanticStatus>({mode:import.meta.env.DEV?'disabled':'unavailable',ready:false});
   const [statusLoaded,setStatusLoaded]=useState(import.meta.env.DEV);
   const [semanticBusy, setSemanticBusy] = useState(false);
+  const [recordedMode,setRecordedMode]=useState(false);
+  const [finishingAudio,setFinishingAudio]=useState(false);
+  const finishingAudioRef=useRef(false);
   const [semanticFailed, setSemanticFailed] = useState(false);
   const [explicitBasic, setExplicitBasic] = useState(false);
   const semanticStatusRef = useRef<SemanticStatus>({mode:import.meta.env.DEV?'disabled':'unavailable',ready:false});
@@ -134,6 +138,9 @@ export const VoiceConversationFlow: React.FC<Props> = ({
       semanticStatusRef.current = s;
       setSemanticStatus(s);
       setStatusLoaded(true);
+      if(stageRef.current==='START' && (s.speech==='local'||s.speech==='remote') && voiceCtrlRef.current?.enableRecordedInput(transcribeRecordedAudio)){
+        setRecordedMode(true);setUnavailableReason(null);setIsFirefoxBrowser(false);setErrorMsg(null);
+      }
       if(stageRef.current==='START' && s.mode!=='disabled')speakConsentRef.current(s);
     });
     return () => {abort.abort();semanticRequestRef.current?.abort();};
@@ -679,7 +686,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
   };
 
   const handleCentralOrbTap = () => {
-    if (semanticBusy) return;
+    if (semanticBusy || finishingAudio) return;
     if (stage === 'START') {
       if (unavailableReason) {
         setUnavailableReason(null);
@@ -694,18 +701,37 @@ export const VoiceConversationFlow: React.FC<Props> = ({
       return;
     }
     if (stage === 'LISTEN') {
+      if(orbState==='thinking')return;
       if (isPaused || orbState !== 'listening') {
         setIsPaused(false);
         voiceCtrlRef.current?.startListening(makeContext('LISTEN'), { continuous: true });
       } else {
         setIsPaused(true);
-        voiceCtrlRef.current?.invalidateContext();
+        if(recordedMode)voiceCtrlRef.current?.stopListening();else voiceCtrlRef.current?.invalidateContext();
       }
       return;
     }
+    if(recordedMode&&orbState==='thinking')return;
     voiceCtrlRef.current?.handleOrbTap(makeContext(stage));
   };
 
+  const finishDiscussion = async () => {
+    if(finishingAudioRef.current||semanticRequestRef.current)return;
+    if(!recordedMode&&!useSemantic()){
+      voiceCtrlRef.current?.invalidateContext();advanceAfterUnderstanding(understandingRef.current);return;
+    }
+    finishingAudioRef.current=true;setFinishingAudio(true);
+    const lang=langTagRef.current;
+    try {
+      const ok=await voiceCtrlRef.current?.finishListening();
+      if(ok===false||stageRef.current!=='LISTEN'||langTagRef.current!==lang)return;
+      if(semanticTurnsRef.current.length===0){
+        const msg=isHiRef.current?'कुछ सुनाई नहीं दिया। माइक्रोफ़ोन दबाकर फिर बात करें।':'I did not hear any words. Tap the microphone and talk again.';
+        setSpokenNotice(msg);setErrorMsg(msg);return;
+      }
+      if(useSemantic())void runSemantic();else advanceAfterUnderstanding(understandingRef.current);
+    }finally{finishingAudioRef.current=false;setFinishingAudio(false);}
+  };
   const interruptSpeech = () => {
     const ctrl = voiceCtrlRef.current;
     if (!ctrl || ctrl.getState() !== 'speaking') return;
@@ -778,7 +804,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
     if (semanticBusy) return isHi ? 'बात समझ रहा है...' : 'Understanding your discussion…';
     if (orbState === 'listening') return isHi ? 'सुन रहा है...' : 'Listening...';
     if (orbState === 'speaking') return isHi ? 'बोल रहा है...' : 'Speaking...';
-    if (orbState === 'thinking') return isHi ? 'समझ रहा है...' : 'Understanding...';
+    if (orbState === 'thinking' || finishingAudio) return isHi ? 'आवाज़ समझ रहा है…' : 'Transcribing speech…';
     if (orbState === 'unavailable') return isHi ? 'माइक्रोफ़ोन उपलब्ध नहीं' : 'Microphone unavailable';
     return isHi ? 'बोलने के लिए दबाएँ' : 'Tap to speak';
   })();
@@ -842,6 +868,13 @@ export const VoiceConversationFlow: React.FC<Props> = ({
             {!semanticStatus.ready && (isHi?' पहली बार मॉडल तैयार हो रहा हो सकता है।':' The model may still be preparing on first use.')}
           </p>
         )}
+        {stage==='START' && statusLoaded && recordedMode && !semanticStatus.speechReady && (
+          <p className="vachan-subtext">{isHi?'पहली बार आवाज़ पहचान मॉडल तैयार हो रहा है।':'The speech model may still be preparing on first use.'}</p>
+        )}
+        {stage==='START' && recordedMode && <button type="button" className="vachan-link-btn" onClick={()=>{
+          voiceCtrlRef.current?.disableRecordedInput();setRecordedMode(false);
+          const caps=voiceCtrlRef.current?.getCapabilities();setUnavailableReason(caps?.unavailableReason??null);
+        }}>{isHi?'ब्राउज़र की आवाज़ पहचान इस्तेमाल करें':'Use browser speech instead'}</button>}
         {semanticFailed && !semanticBusy && (
           <div className="vachan-step-actions">
             <button type="button" className="vachan-primary-btn" onClick={()=>void runSemantic()}>{isHi?'फिर कोशिश करें':'Try again'}</button>
@@ -947,20 +980,20 @@ export const VoiceConversationFlow: React.FC<Props> = ({
             <button
               type="button"
               className="vachan-primary-btn"
-              onClick={() => {
-                voiceCtrlRef.current?.invalidateContext();
-                if(useSemantic())void runSemantic();
-                else advanceAfterUnderstanding(understandingRef.current);
-              }}
+              disabled={finishingAudio || orbState==='thinking'}
+              onClick={() => void finishDiscussion()}
             >
-              {isHi ? 'बात पूरी हुई →' : 'Done talking →'}
+              {finishingAudio ? (isHi?'आवाज़ समझ रहा है…':'Transcribing…') : isHi ? 'बात पूरी हुई →' : 'Done talking →'}
             </button>
-            <button type="button" className="vachan-secondary-btn" onClick={handleCentralOrbTap}>
+            <button type="button" className="vachan-secondary-btn" disabled={finishingAudio||orbState==='thinking'} onClick={handleCentralOrbTap}>
               {isPaused ? (isHi ? 'फिर सुनें' : 'Resume') : isHi ? 'रोकें' : 'Pause'}
             </button>
           </div>
         )}
 
+        {recordedMode && ['CLARIFY','REVIEW','COMPREHENSION','CONFIRM_BORROWER','CONFIRM_LENDER'].includes(stage) && orbState==='listening' && !semanticBusy && (
+          <button type="button" className="vachan-secondary-btn" onClick={()=>void voiceCtrlRef.current?.finishListening()}>{isHi?'जवाब पूरा हुआ':'Done answering'}</button>
+        )}
         {stage === 'CLARIFY' && understanding.pendingConflict && (
           <div className="vachan-secondary-row">
             <button
