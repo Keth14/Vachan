@@ -96,6 +96,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
   const discussionRef = useRef<DiscussionTurn[]>([]);
   const analysisRef = useRef<AbortController | null>(null);
   const promptRef = useRef('');
+  const correctionRef = useRef(false);
   const retryRef = useRef<() => void>(() => {});
 
   const sessionIdRef = useRef(`voice-${Date.now()}`);
@@ -324,11 +325,23 @@ export const VoiceConversationFlow: React.FC<Props> = ({
     }
   })();
 
+  const askForCorrection = () => {
+    correctionRef.current = true;
+    setStage('CLARIFY');
+    const msg=isHiRef.current?'कौन सी बात गलत है? सही बात बताइए।':'Which part is wrong? Please tell me the correct detail.';
+    speakPromptAndListen(msg,'CLARIFY',true);
+  };
+  const sameTerms=(a:ConversationUnderstanding,b:ConversationUnderstanding)=>{
+    const keys=['principalPaise','fixedRepaymentPaise','rateBps','ratePeriod','method','durationMonths'] as const;
+    return a.parties.lenderName===b.parties.lenderName&&a.parties.borrowerName===b.parties.borrowerName&&a.disbursementStatus===b.disbursementStatus&&keys.every(k=>a.terms[k]===b.terms[k]);
+  };
+
   const advanceAfterUnderstanding = (nextU: ConversationUnderstanding) => {
     if (nextU.semanticIssue) {
       setStage('CLARIFY');
       setErrorMsg(null);
-      speakPromptAndListen(nextU.semanticIssue, 'CLARIFY', true);
+      const msg=isHiRef.current?'आपकी एक शर्त इस वचन में दर्ज नहीं हो सकती। केवल पूरे महीनों के बाद एक बार में लौटाने वाला उधार दर्ज हो सकता है। अगर यही आपका समझौता है, तो साफ़ बताइए; नहीं तो बाहर निकलें।':'One condition cannot be recorded by this version. It supports a single repayment after whole months. Do not change your agreement just for Vachan. If that is not your arrangement, exit without signing.';
+      speakPromptAndListen(msg, 'CLARIFY', true);
       return;
     }
     const q = getNextClarificationQuestion(nextU, isHiRef.current ? 'hi' : 'en');
@@ -495,10 +508,13 @@ export const VoiceConversationFlow: React.FC<Props> = ({
     setErrorMsg(null);
     setInterimText('');
     setSpokenNotice(isHiRef.current ? 'आपकी बात समझ रहा हूँ…' : 'Understanding your conversation…');
+    voiceCtrlRef.current?.speak(isHiRef.current?'मैं आपकी बात समझ रहा हूँ।':'I am checking what you agreed to.',langTagRef.current,speedRef.current);
     void interpretDiscussion(snapshot, isHiRef.current ? 'hi' : 'en', controller.signal).then(next => {
       if (controller.signal.aborted || analysisRef.current !== controller || langTagRef.current !== currentLanguage || stageRef.current !== currentStage) return;
       analysisRef.current = null;
       setIsAnalyzing(false);
+      if(correctionRef.current && sameTerms(understandingRef.current,next) && !next.semanticIssue && !next.pendingConflict && !next.repaymentUnresolved){askForCorrection();return;}
+      correctionRef.current=false;
       understandingRef.current = next;
       setUnderstanding(next);
       advanceAfterUnderstanding(next);
@@ -529,6 +545,8 @@ export const VoiceConversationFlow: React.FC<Props> = ({
         setIsPaused(true);
         return;
       }
+      isPausedRef.current=false;
+      setIsPaused(false);
       if (modeRef.current !== 'basic') analyzeDiscussion();
       else advanceAfterUnderstanding(understandingRef.current);
     });
@@ -540,10 +558,14 @@ export const VoiceConversationFlow: React.FC<Props> = ({
     const curStage = stageRef.current;
     if (analysisRef.current || sealedOnceRef.current) return;
     if (curStage === 'LISTEN' || curStage === 'CLARIFY' || curStage === 'REVIEW') inputsRef.current[via] = true;
+    if(curStage==='REVIEW' && interpretConsent(text).intent==='no'){
+      if(modeRef.current!=='basic')discussionRef.current.push({text,question:promptRef.current});
+      askForCorrection();return;
+    }
 
     if (modeRef.current !== 'basic' && (curStage === 'LISTEN' || curStage === 'CLARIFY' || curStage === 'REVIEW' && interpretConsent(text).intent !== 'yes')) {
       discussionRef.current.push({ text, ...(curStage !== 'LISTEN' && promptRef.current ? { question: promptRef.current } : {}) });
-      if (curStage === 'CLARIFY') {
+      if (curStage === 'CLARIFY' && !correctionRef.current) {
         const q = getNextClarificationQuestion(understandingRef.current, isHiRef.current ? 'hi' : 'en');
         const direct = applyDirectAnswer(understandingRef.current,q?.target,text);
         if (direct) {
@@ -573,6 +595,8 @@ export const VoiceConversationFlow: React.FC<Props> = ({
         isHiRef.current ? 'hi' : 'en'
       );
       const nextU = processConversationSegment(understandingRef.current, text, q?.target);
+      if(correctionRef.current && sameTerms(understandingRef.current,nextU) && !nextU.pendingConflict){askForCorrection();return;}
+      correctionRef.current=false;
       understandingRef.current = nextU;
       setUnderstanding(nextU);
       advanceAfterUnderstanding(nextU);
@@ -780,7 +804,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
     const ctrl = voiceCtrlRef.current;
     if (!ctrl || ctrl.getState() !== 'speaking') return;
     ctrl.stopSpeaking();
-    if (!isPausedRef.current && ['LISTEN', 'CLARIFY', 'REVIEW', 'COMPREHENSION', 'CONFIRM_BORROWER', 'CONFIRM_LENDER'].includes(stageRef.current)) {
+    if (!analysisRef.current && !analysisFailed && !isPausedRef.current && ['LISTEN', 'CLARIFY', 'REVIEW', 'COMPREHENSION', 'CONFIRM_BORROWER', 'CONFIRM_LENDER'].includes(stageRef.current)) {
       ctrl.startListening(makeContext(stageRef.current), { continuous: stageRef.current === 'LISTEN' });
     }
   };
@@ -1008,6 +1032,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
             {isHi ? 'बात पूरी हुई' : 'Done speaking'}
           </button>
         )}
+        {stage === 'CLARIFY' && correctionRef.current && !isAnalyzing && !analysisFailed && !understanding.semanticIssue && <button type="button" className="vachan-secondary-btn" disabled={orbState==='thinking'} onClick={()=>{correctionRef.current=false;advanceAfterUnderstanding(understandingRef.current);}}>{isHi?'पहले वाली बात सही है':'Keep previous terms'}</button>}
         {stage === 'CLARIFY' && !isAnalyzing && !analysisFailed && understanding.pendingConflict && (
           <div className="vachan-secondary-row">
             <button
@@ -1056,6 +1081,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
             >
               {isHi ? 'हाँ, सही है →' : 'Yes, correct →'}
             </button>
+            <button type="button" className="vachan-secondary-btn" disabled={orbState==='thinking'} onClick={askForCorrection}>{isHi?'कुछ गलत है':'Something is wrong'}</button>
           </div>
         )}
 

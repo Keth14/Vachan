@@ -98,4 +98,32 @@ describe('Model mode: ordinary conversation rather than financial form',()=>{
     await waitFor(()=>expect(speech.prompts.at(-1)).toContain('received the money'));
     expect(requests[1]).toEqual(requests[0]);
   });
+  it('treats a rejected summary as a correction request, not an agreement or a repeated summary',async()=>{
+    const speech=mockSpeech();const requests:any[]=[];
+    const complete={...first,receipt:fact('received_in_full','I got all the money.')};
+    const corrected={...complete,extraRupees:fact('500','five hundred extra')};
+    vi.stubGlobal('fetch',vi.fn(async(url:string,init?:any)=>{
+      if(url==='/api/status')return ok({mode:'remote'});
+      if(url==='/api/interpret'){requests.push(JSON.parse(init.body));return ok(requests.length===1?complete:requests.length===2?complete:corrected);}
+      throw Error('unexpected request');
+    }));
+    render(<App/>);fireEvent.click(screen.getByRole('button',{name:'Start a conversation'}));
+    await screen.findByText('Conversation AI · online');
+    fireEvent.click(screen.getByText('Borrower agrees'));fireEvent.click(screen.getByText('Lender agrees'));
+    for(const line of [...lines,'I got all the money.'])speech.speak(line);
+    fireEvent.click(screen.getByText('Done talking →'));
+    await screen.findByText('Yes, correct →');
+    speech.speak('no');
+    expect(speech.prompts.at(-1)).toContain('Which part is wrong?');
+    expect(requests).toHaveLength(1);expect(screen.queryByText('Yes, correct →')).toBeNull();
+    speech.speak('that is wrong');
+    await waitFor(()=>expect(speech.prompts.at(-1)).toContain('Which part is wrong?'));
+    expect(screen.queryByText('Yes, correct →')).toBeNull();
+    speech.speak('Actually we agreed five hundred extra.');
+    await screen.findByText('Yes, correct →');
+    expect(speech.prompts.at(-1)).toContain('two thousand five hundred');
+    expect(screen.queryByText('Your agreement record is sealed')).toBeNull();
+    expect(requests[2].turns.at(-1)).toMatchObject({question:expect.stringContaining('Which part is wrong?'),text:'Actually we agreed five hundred extra.'});
+  });
+
 });
