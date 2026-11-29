@@ -77,3 +77,41 @@ describe('Recorded speech lifecycle',()=>{
     await expect(transcribeRecordedAudio(blob,'en-IN',signal)).rejects.toThrow();
   });
 });
+
+describe('Audio level and voice activity',()=>{
+  it('does not end an initial discussion on silence but ends a short answer',async()=>{
+    vi.useFakeTimers();
+    const f=fixture();let volume=.07;
+    const analyser={fftSize:1024,getFloatTimeDomainData:(data:Float32Array)=>data.fill(volume)};
+    const close=vi.fn().mockResolvedValue(undefined);
+    (f.win as any).AudioContext=class{
+      createMediaStreamSource(){return{connect:()=>{}};}
+      createAnalyser(){return analyser;}
+      resume(){return Promise.resolve();}
+      close(){return close();}
+    };
+    const level=vi.fn();
+    const recorder=new RecordedInput(f.win,f.transcribe,{...f.callbacks,onLevel:level});
+    await recorder.start(context,true);
+    await vi.advanceTimersByTimeAsync(400);volume=0;
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(f.transcribe).not.toHaveBeenCalled();
+    expect(level).toHaveBeenCalledWith(4);expect(level).toHaveBeenCalledWith(0);
+    await recorder.finish();expect(close).toHaveBeenCalled();
+    volume=.07;await recorder.start({...context,step:'CLARIFY'},false);
+    await vi.advanceTimersByTimeAsync(400);volume=0;
+    await vi.advanceTimersByTimeAsync(1700);
+    expect(f.transcribe).toHaveBeenCalledTimes(2);
+    recorder.cancel();
+  });
+  it('handles spontaneous recorder stop and empty audio without leaking microphone',async()=>{
+    const f=fixture();await f.recorder.start(context,true);
+    f.instances[0].stop();
+    await f.recorder.finish();
+    expect(f.callbacks.onResult).toHaveBeenCalledOnce();
+    await f.recorder.start(context,true);
+    f.instances[1].state='inactive';f.instances[1].onerror();
+    expect(await f.recorder.finish()).toBe(false);
+    expect(f.tracks[0].stop).toHaveBeenCalled();
+  });
+});

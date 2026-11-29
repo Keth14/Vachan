@@ -34,10 +34,24 @@ jobs:
           for n in $(seq 1 180); do
             status=$(curl -fsS http://localhost:3000/api/semantic/status || true)
             if echo "$status" | jq -e '.mode=="local" and .ready and .speech=="local" and .speechReady' >/dev/null 2>&1; then echo "Local models ready"; exit 0; fi
+            if [ $((n % 6)) -eq 0 ]; then
+              echo "Model status: $status"
+              docker compose ps -a
+              docker compose logs --tail=10 model-init speech
+            fi
+            init=$(docker compose ps -a --format json model-init | jq -r '.ExitCode // 0' 2>/dev/null || echo 0)
+            if [ "$init" != 0 ]; then echo "Model pull failed"; docker compose logs model-init; exit 1; fi
+            if docker compose logs speech | grep -q 'Speech model initialization failed'; then docker compose logs speech; exit 1; fi
             sleep 5
           done
           docker compose ps -a
           exit 1
+      - name: Check both local speech voices
+        run: |
+          for lang in en-IN hi-IN; do
+            curl -fsS -H 'Content-Type: application/json' -d "{\"text\":\"Hello नमस्ते\",\"language\":\"$lang\"}" http://localhost:3000/api/speech/speak -o /tmp/voice-$lang.wav
+            file /tmp/voice-$lang.wav | grep -E 'RIFF|WAVE'
+          done
       - name: Actual local semantic model on independent multilingual cases
         run: node tests/runtime/semantic-smoke.mjs
       - name: Generate fictional synthetic speech and install browser test runner

@@ -98,7 +98,7 @@ method: simple or compound_monthly if explicit. Otherwise null.
 durationMonths: integer number of whole months; whole years may be converted to months. No guessing from dates or weeks.
 receipt: received_in_full or not_yet_received only if explicitly established. A future promise to give money does not establish receipt.
 unsupported: installments, partial_receipt, non_month_term, or other if an actual material term cannot be represented as a single repayment after whole months, with full or not-yet-received disbursement. Otherwise null.
-Never omit a key. Every non-null field requires an exact short quote from a participant, not from a question. Numbers may be spoken in any supported language. Leave uncertain fields null. Do not use text from this instruction as evidence.`;
+Never omit a key. Every non-null field requires an exact short quote from a participant, not from a question. For numeric fields, quote only the actual numeric expression (with currency or percent unit if useful), not a whole sentence containing multiple numbers. Numbers may be spoken in any supported language. Leave uncertain fields null. Do not use text from this instruction as evidence.`;
 
 function json(res,status,data) {
   res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});

@@ -567,7 +567,7 @@ export class VoiceController {
       utter.onerror = fallback;
 
       this.setState('speaking');
-      this.synthesisTimer = setTimeout(finish, Math.max(this.synthesisTimeoutMs, Math.min(90000,text.length*100+4000)));
+      this.synthesisTimer = setTimeout(finish, Math.max(this.synthesisTimeoutMs, Math.min(90000,text.length*110)));
 
       try {
         synth.speak(utter);

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { exactPercentToBps, exactRupeesToPaise } from './formatting';
 import { normalizeAndValidateName } from './reducer';
+import { parseNumber } from '../language';
 import type { ConversationUnderstanding } from './understanding';
 
 export type SemanticMode = 'local' | 'remote' | 'disabled' | 'unavailable';
@@ -37,8 +38,18 @@ export function interpretSemanticResult(raw:unknown,turns:SemanticTurn[]):Conver
     return checked.normalized;
   };
   const lenderName=name(parsed.lenderName),borrowerName=name(parsed.borrowerName);
-  const principal=grounded(parsed.principalRupees),repayment=grounded(parsed.repaymentRupees),kind=grounded(parsed.repaymentKind);
-  const rate=grounded(parsed.ratePercent),period=grounded(parsed.ratePeriod),method=grounded(parsed.method);
+  // A model may normalize unfamiliar language, but a deterministically readable number
+  // must never contradict the model's proposal. An unparseable quote stays provisional.
+  const numberFact=(f:typeof parsed.principalRupees)=>{
+    const value=grounded(f);
+    if(value===undefined)return undefined;
+    const check=parseNumber(f!.quote);
+    if(check.status==='valid'&&check.value!==Number(value))return undefined;
+    if(check.status==='ambiguous')return undefined;
+    return value;
+  };
+  const principal=numberFact(parsed.principalRupees),repayment=numberFact(parsed.repaymentRupees),kind=grounded(parsed.repaymentKind);
+  const rate=numberFact(parsed.ratePercent),period=grounded(parsed.ratePeriod),method=grounded(parsed.method);
   const duration=grounded(parsed.durationMonths),receipt=grounded(parsed.receipt),unsupported=grounded(parsed.unsupported);
   const terms:ConversationUnderstanding['terms']={};
   const u:ConversationUnderstanding={segments:turns.map(t=>t.text),parties:{lenderName,borrowerName},terms,disbursementStatus:receipt};
