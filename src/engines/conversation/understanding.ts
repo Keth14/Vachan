@@ -639,7 +639,7 @@ export function buildSpokenAgreementSummary(params: {
 
   if (lang === 'hi') {
     const interestLine =
-      params.fixedRepaymentPaise !== undefined ? 'वापसी की कुल रकम तय है। कोई अलग प्रतिशत तय नहीं हुआ है।' : rateBps === 0
+      params.fixedRepaymentPaise !== undefined ? '' : rateBps === 0
         ? 'इस पर कोई अतिरिक्त ब्याज नहीं है।'
         : `ब्याज दर ${rateBps / 100} प्रतिशत ${ratePeriod === 'month' ? 'प्रति माह' : 'प्रति वर्ष'} (${method === 'simple' ? 'साधारण ब्याज' : 'चक्रवृद्धि मासिक'}) है।`;
     const disbLine =
@@ -650,7 +650,7 @@ export function buildSpokenAgreementSummary(params: {
   }
 
   const interestLine =
-    params.fixedRepaymentPaise !== undefined ? 'The total repayment is fixed. No separate percentage was agreed.' : rateBps === 0
+    params.fixedRepaymentPaise !== undefined ? '' : rateBps === 0
       ? 'There is no additional interest.'
       : `The interest is ${rateBps / 100} percent per ${ratePeriod} (${method === 'simple' ? 'simple interest' : 'compound monthly'}).`;
   const disbLine =

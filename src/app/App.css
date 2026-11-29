@@ -1149,3 +1149,16 @@
 .vachan-fallback-drawer {
   margin-top: 12px;
 }
+
+/* Clear sound feedback; no text interpretation needed to see that the microphone is active. */
+.vachan-mic-symbol { width: 48px; height: 48px; display:block; }
+.vachan-mic-hero-orb { width:104px; height:104px; }
+.vachan-central-orb { width:112px;height:112px;min-width:112px;min-height:112px; }
+.vachan-level { display:flex;align-items:center;gap:4px;height:18px; }
+.vachan-level i { display:block;width:5px;border-radius:4px;background:var(--color-card-border);height:5px; }
+.vachan-level.level-1 i:nth-child(-n+1), .vachan-level.level-2 i:nth-child(-n+2), .vachan-level.level-3 i:nth-child(-n+3), .vachan-level.level-4 i {background:var(--color-primary);height:16px;}
+.vachan-heard { max-width:100%;width:100%;font-size:var(--font-size-sm);color:var(--color-ink-muted);text-align:left;overflow-wrap:anywhere; }
+.vachan-heard summary {cursor:pointer;text-align:center;min-height:44px;display:flex;align-items:center;justify-content:center;}
+.vachan-heard p {max-height:10rem;overflow:auto;}
+.vachan-central-stage {gap:16px;}
+@media (max-width:400px){.vachan-central-stage{padding:18px 14px}.vachan-central-prompt{font-size:1.18rem}.vachan-mic-hero-btn{padding:20px 14px}}

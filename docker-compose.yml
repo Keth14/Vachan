@@ -31,6 +31,7 @@ services:
     build: ./asr
     environment:
       VACHAN_WHISPER_MODEL: ${VACHAN_WHISPER_MODEL:-small}
+      VACHAN_STT_PROVIDER: ${VACHAN_STT_PROVIDER:-local}
     volumes:
       - vachan-speech-models:/models
     restart: unless-stopped

@@ -9,6 +9,7 @@ const speechKind = process.env.VACHAN_STT_PROVIDER || 'local';
 const speechBase = (process.env.VACHAN_STT_BASE_URL || 'http://speech:3002').trim().replace(/\/+$/, '');
 const speechModel = process.env.VACHAN_STT_MODEL || '';
 const speechKey = process.env.VACHAN_STT_API_KEY || '';
+let ttsActive=0;
 let speechActive=0;
 const speechTimes=[];
 async function speechStatus(){
@@ -18,6 +19,23 @@ async function speechStatus(){
     const r=await fetch(speechBase+'/ready',{signal:AbortSignal.timeout(2500)});
     return {speech:'local',speechReady:r.ok&&Boolean((await r.json()).ready)};
   }catch{return {speech:'local',speechReady:false};}
+}
+async function speakRequest(req,res){
+  if(req.headers['sec-fetch-site']&&!['same-origin','none'].includes(req.headers['sec-fetch-site']))return json(res,403,{error:'origin'});
+  if(!String(req.headers['content-type']||'').startsWith('application/json'))return json(res,415,{error:'content_type'});
+  if(ttsActive>=2)return json(res,429,{error:'busy'});
+  ttsActive++;
+  try{
+    const data=await body(req);
+    if(!data||typeof data.text!=='string'||data.text.length<1||data.text.length>1800||!['hi-IN','en-IN'].includes(data.language))return json(res,400,{error:'invalid_text'});
+    const r=await fetch('http://speech:3002/speak',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:data.text,language:data.language,speed:data.speed==='slow'?'slow':'normal'}),signal:AbortSignal.timeout(15000)});
+    if(!r.ok)throw new Error('speech');
+    const audio=Buffer.from(await r.arrayBuffer());
+    if(audio.length>12*1024*1024)throw new Error('size');
+    res.writeHead(200,{'Content-Type':'audio/wav','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});
+    res.end(audio);
+  }catch{if(!res.destroyed)json(res,502,{error:'speech_unavailable'});}
+  finally{ttsActive--;}
 }
 async function speechRequest(req,res){
   if(speechKind!=='local'&&speechKind!=='openai')return json(res,503,{error:'speech_disabled'});
@@ -93,7 +111,7 @@ async function body(req) {
 }
 function validRequest(data) {
   return data && ['hi','en'].includes(data.language) && Array.isArray(data.turns) && data.turns.length > 0 && data.turns.length <= 150 &&
-    data.turns.every(t=>t && typeof t.text==='string' && t.text.trim().length>0 && t.text.length<=4000 &&
+    data.turns.every(t=>t && typeof t.text==='string' && t.text.trim().length>0 && t.text.length<=16000 &&
       (t.question===undefined || typeof t.question==='string' && t.question.length<=2000)) &&
     data.turns.reduce((n,t)=>n+t.text.length+(t.question?.length||0),0)<=24000;
 }
@@ -124,8 +142,9 @@ export async function extract(data, signal) {
 }
 export function createSemanticServer(){
   return createServer(async(req,res)=>{
-    if(req.method==='GET'&&req.url==='/api/semantic/status') {const [semantic,speech]=await Promise.all([readiness(),speechStatus()]);return json(res,200,{...semantic,...speech});}
+    if(req.method==='GET'&&req.url==='/api/semantic/status') {const [semantic,speech]=await Promise.all([readiness(),speechStatus()]);return json(res,200,{...semantic,...speech,tts:true});}
     if(req.method==='POST'&&req.url==='/api/speech/transcribe')return speechRequest(req,res);
+    if(req.method==='POST'&&req.url==='/api/speech/speak')return speakRequest(req,res);
     if(req.method!=='POST'||req.url!=='/api/semantic/extract') return json(res,404,{error:'not_found'});
     if(!enabled) return json(res,503,{error:'not_configured'});
     if(req.headers['sec-fetch-site']&&!['same-origin','none'].includes(req.headers['sec-fetch-site'])) return json(res,403,{error:'origin'});

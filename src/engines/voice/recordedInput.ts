@@ -5,6 +5,7 @@ interface Callbacks {
   onState:(state:VoiceOrbState,error?:string)=>void;
   onResult:(text:string,context:VoiceContextBinding)=>void;
   onEnded:()=>void;
+  onLevel?:(level:number)=>void;
 }
 interface Session {
   context:VoiceContextBinding;
@@ -64,11 +65,12 @@ export class RecordedInput {
         let chunks:Blob[]=[];let bytes=0;
         const result=new Promise<Blob>(resolve=>{
           rec.ondataavailable=e=>{if(e.data.size){chunks.push(e.data);bytes+=e.data.size;if(bytes>MAX_BYTES&&rec.state==='recording')rec.stop();}};
-          rec.onstop=()=>{const out=new Blob(chunks,{type:rec.mimeType||mime||'audio/webm'});chunks=[];resolve(out);};
-          rec.onerror=()=>{chunks=[];resolve(new Blob([],{type:rec.mimeType||'audio/webm'}));};
+          rec.onstop=()=>{const out=new Blob(chunks,{type:rec.mimeType||mime||'audio/webm'});chunks=[];resolve(out);if(this.session?.recorder===rec)void this.finish();};
+          rec.onerror=()=>{chunks=[];resolve(new Blob([],{type:rec.mimeType||'audio/webm'}));if(this.session?.recorder===rec)void this.finish();};
         });
         const cleanup=()=>{
           if(vad)clearInterval(vad);
+          this.callbacks.onLevel?.(0);
           if(deadline)clearTimeout(deadline);
           stream?.getTracks().forEach(t=>t.stop());
           if(ctx)void ctx.close().catch(()=>{});
@@ -77,7 +79,7 @@ export class RecordedInput {
         rec.start(250);
         this.callbacks.onState('listening');
         // Use silence only after a question, never during the participants' discussion.
-        if(!continuous){
+        {
           try{
             const AudioCtor=this.win.AudioContext||this.win.webkitAudioContext;
             if(AudioCtor){
@@ -88,8 +90,9 @@ export class RecordedInput {
                 if(token!==this.generation||!this.session)return;
                 analyser.getFloatTimeDomainData(data);
                 const rms=Math.sqrt(data.reduce((n,v)=>n+v*v,0)/data.length);
+                this.callbacks.onLevel?.(Math.min(4,Math.floor(rms*70)));
                 if(rms>0.012){strongFrames++;lastSpeech=Date.now();if(strongFrames>=3)spoke=true;}
-                else if(spoke&&Date.now()-lastSpeech>=1500){void this.finish();}
+                else if(!continuous&&spoke&&Date.now()-lastSpeech>=1500){void this.finish();}
               },100);
               void ctx!.resume().catch(()=>{});
             }
@@ -117,11 +120,11 @@ export class RecordedInput {
     const work=async()=>{
       if(session){
         if(session.recorder.state!=='inactive'){try{session.recorder.stop();}catch{/* stop may have raced */}}
-        // MediaRecorder onstop flushes its final audio chunk before stream cleanup.
+        // Stop the live tracks immediately; onstop still flushes buffered data.
+        session.cleanup();
         let timer:ReturnType<typeof setTimeout>|undefined;
         const blob=await Promise.race([session.result,new Promise<Blob>(resolve=>{timer=setTimeout(()=>resolve(new Blob([])),1500);})]);
         if(timer)clearTimeout(timer);
-        session.cleanup();
         if(token!==this.generation)return false;
         if(blob.size<32||blob.size>MAX_BYTES){this.callbacks.onState('error','No usable audio was captured. Please speak again.');return false;}
         this.pending={blob,context:session.context};

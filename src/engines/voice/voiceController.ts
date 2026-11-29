@@ -7,6 +7,7 @@ import {
 } from './capabilities';
 import type { ClarifyField, ConversationStep } from '../conversation/types';
 import { RecordedInput, canRecordSpeech, type TranscribeAudio } from './recordedInput';
+import type { SynthesizeAudio } from './spokenAudio';
 
 export type VoiceOrbState =
   | 'idle'
@@ -34,6 +35,7 @@ export interface VoiceControllerCallbacks {
   onFallbackToTyped: (reason: VoiceUnavailableReason) => void;
   onMissingVoiceOnce: (lang: 'hi-IN' | 'en-IN') => void;
   onDiagnostic?: (event: string, detail?: string) => void;
+  onAudioLevel?: (level:number)=>void;
 }
 
 export interface VoiceControllerOptions {
@@ -62,6 +64,10 @@ export class VoiceController {
   private recorded?:RecordedInput;
   private drainResolve?:()=>void;
   private draining=false;
+  private synthesizeAudio?:SynthesizeAudio;
+  private audioPlayback?:HTMLAudioElement;
+  private playbackUrl?:string;
+  private playbackAbort?:AbortController;
 
   constructor(options: VoiceControllerOptions) {
     this.win = options.win ?? (typeof window !== 'undefined' ? window : undefined);
@@ -75,13 +81,15 @@ export class VoiceController {
     }
   }
 
+  enableSynthesisFallback(synthesize:SynthesizeAudio):void{this.synthesizeAudio=synthesize;}
   enableRecordedInput(transcribe:TranscribeAudio):boolean{
     if(!canRecordSpeech(this.win)||!this.capabilities.isSecureOrigin)return false;
     this.invalidateContext();
     this.recorded=new RecordedInput(this.win,transcribe,{
       onState:(state,error)=>this.setState(state,error),
       onResult:(text,context)=>this.callbacks.onFinalTranscript(text,context),
-      onEnded:()=>this.setState('idle')
+      onEnded:()=>this.setState('idle'),
+      onLevel:level=>this.callbacks.onAudioLevel?.(level)
     });
     this.capabilities={...this.capabilities,canUseRecognition:true,unavailableReason:undefined,isFirefox:false};
     this.setState('idle');
@@ -175,6 +183,9 @@ export class VoiceController {
   }
 
   private cancelSynthesisOnly(): void {
+    this.playbackAbort?.abort();this.playbackAbort=undefined;
+    if(this.audioPlayback){this.audioPlayback.onended=null;this.audioPlayback.onerror=null;this.audioPlayback.pause();this.audioPlayback=undefined;}
+    if(this.playbackUrl){this.win?.URL?.revokeObjectURL?.(this.playbackUrl);this.playbackUrl=undefined;}
     if (this.pendingVoicesCleanup) {
       this.pendingVoicesCleanup();
       this.pendingVoicesCleanup = null;
@@ -494,15 +505,40 @@ export class VoiceController {
 
     const synth = this.win?.speechSynthesis;
     const UtteranceCtor = this.win?.SpeechSynthesisUtterance;
-    if (!synth || !UtteranceCtor) {
-      if (!this.missingVoiceNotified.has(lang)) {
-        this.missingVoiceNotified.add(lang);
-        this.callbacks.onMissingVoiceOnce(lang);
-      }
-      if (this.state !== 'unavailable') this.setState('idle');
+    let completed=false;
+    const current=()=>!completed&&!this.disposed&&myToken===this.generationToken;
+    const finish=()=>{
+      if(!current())return;
+      completed=true;
+      this.cancelSynthesisOnly();
+      this.setState(this.capabilities.canUseRecognition?'idle':'unavailable');
       onAfterSpeak?.();
-      return;
-    }
+    };
+    const unavailable=()=>{
+      if(!current())return;
+      if(!this.missingVoiceNotified.has(lang)){this.missingVoiceNotified.add(lang);this.callbacks.onMissingVoiceOnce(lang);}
+      finish();
+    };
+    let fallbackAttempted=false;
+    const fallback=()=>{
+      if(!current())return;
+      if(fallbackAttempted||!this.synthesizeAudio||!this.win?.Audio||!this.win?.URL?.createObjectURL){unavailable();return;}
+      fallbackAttempted=true;
+      if(this.synthesisTimer)clearTimeout(this.synthesisTimer);
+      try{synth?.cancel?.();}catch{}
+      const abort=new AbortController();this.playbackAbort=abort;
+      this.setState('speaking');
+      this.synthesisTimer=setTimeout(unavailable,Math.max(this.synthesisTimeoutMs,Math.min(90000,text.length*110+16000)));
+      void this.synthesizeAudio(text,lang,speed,abort.signal).then(blob=>{
+        if(!current()||abort.signal.aborted)return;
+        if(!blob.size)throw new Error('empty_voice');
+        const url=this.win.URL.createObjectURL(blob);this.playbackUrl=url;
+        const audio:HTMLAudioElement=new this.win.Audio(url);this.audioPlayback=audio;
+        audio.onended=finish;audio.onerror=unavailable;
+        return audio.play();
+      }).catch(unavailable);
+    };
+    if(!synth||!UtteranceCtor){fallback();return;}
 
     let attempted = false;
     const attemptSpeak = () => {
@@ -520,43 +556,23 @@ export class VoiceController {
       const voices: SpeechSynthesisVoice[] = synth.getVoices?.() ?? [];
       const matched = findMatchingVoice(voices, lang);
 
-      if (!matched) {
-        if (!this.missingVoiceNotified.has(lang)) {
-          this.missingVoiceNotified.add(lang);
-          this.callbacks.onMissingVoiceOnce(lang);
-        }
-        if (this.state !== 'unavailable') this.setState('idle');
-        onAfterSpeak?.();
-        return;
-      }
+      if (!matched) { fallback(); return; }
 
       const utter = new UtteranceCtor(text);
       utter.voice = matched;
       utter.lang = matched.lang;
       utter.rate = speed === 'slow' ? 0.78 : 1.0;
 
-      const finish = () => {
-        if (this.disposed || myToken !== this.generationToken) return;
-        if (this.synthesisTimer) {
-          clearTimeout(this.synthesisTimer);
-          this.synthesisTimer = null;
-        }
-        if (this.state === 'speaking') {
-          this.setState(this.capabilities.canUseRecognition ? 'idle' : 'unavailable');
-        }
-        onAfterSpeak?.();
-      };
-
       utter.onend = finish;
-      utter.onerror = finish;
+      utter.onerror = fallback;
 
       this.setState('speaking');
-      this.synthesisTimer = setTimeout(finish, this.synthesisTimeoutMs);
+      this.synthesisTimer = setTimeout(finish, Math.max(this.synthesisTimeoutMs, Math.min(90000,text.length*100+4000)));
 
       try {
         synth.speak(utter);
       } catch {
-        finish();
+        fallback();
       }
     };
 

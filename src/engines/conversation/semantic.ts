@@ -5,7 +5,7 @@ import type { ConversationUnderstanding } from './understanding';
 
 export type SemanticMode = 'local' | 'remote' | 'disabled' | 'unavailable';
 export interface SemanticTurn { text: string; question?: string }
-export interface SemanticStatus { mode: SemanticMode; ready: boolean; speech?: 'local' | 'remote' | 'browser'; speechReady?: boolean }
+export interface SemanticStatus { mode: SemanticMode; ready: boolean; speech?: 'local' | 'remote' | 'browser'; speechReady?: boolean; tts?:boolean }
 const money = z.string().regex(/^\d+(?:\.\d{1,2})?$/).max(18);
 const fact = <T extends z.ZodTypeAny>(value:T) => z.object({value,quote:z.string().min(1).max(240)}).strict().nullable();
 export const SemanticSchema = z.object({

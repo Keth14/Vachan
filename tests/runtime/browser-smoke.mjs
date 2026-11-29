@@ -21,15 +21,14 @@ try{
   // Give the actual synthetic conversation time to traverse the browser microphone stream.
   await page.waitForTimeout(22000);
   await page.getByText('Done talking →',{exact:true}).click();
-  await page.getByRole('button',{name:'Yes, correct →'}).waitFor({timeout:180000});
+  await page.getByRole('button',{name:/I am Krishna · Continue/i}).waitFor({timeout:180000});
   const text=await page.locator('main').innerText();
   console.log(text);
   assert.match(text,/2,200/);
   assert.match(text,/Ram/i);assert.match(text,/Krishna/i);
   assert.equal(await page.locator('main input').count(),0);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true);
-  await page.getByRole('button',{name:'Yes, correct →'}).click();
-  await page.getByText('I am Krishna',{exact:true}).click();
+  await page.getByRole('button',{name:/I am Krishna · Continue/i}).click();
   await page.getByText('Skip',{exact:true}).click();
   await page.getByText('Agree',{exact:true}).click();
   await page.getByText('I am Ram',{exact:true}).click();
