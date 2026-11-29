@@ -102,3 +102,20 @@ it('recognizes Hindi explicit receipt questions, and never invents a participant
   expect(decodeProposal({...proposal,lender:f('रवि','राम')},hi).parties.lenderName).toBeUndefined();
   expect(decodeProposal({...proposal,receipt:null},[{...hi[0]},{question:'क्या कृष्ण को पूरा पैसा मिल चुका है या अभी नहीं?',text:'हाँ'}]).disbursementStatus).toBeUndefined();
 });
+
+it('keeps names and duration while resolving an ambiguous repayment from real speech',()=>{
+  const t=[{text:'Ram is ending Krishna 2,000 rupees. Krishna will return 2,200 rupees after six months. Krishna has received all the money. Both agree.'}];
+  const q='Krishna will return 2,200 rupees after six months.';
+  const u=decodeProposal({lender:f('Ram','Ram is ending Krishna 2,000 rupees.'),borrower:f('Krishna',q),principalRupees:null,totalRupees:f('2200',q),extraRupees:f('200',q),percent:f('10.0',q),period:f('6 months','after six months.'),method:f('simple','after six months.'),months:f('6','after six months.'),receipt:f('received_in_full','Krishna has received all the money.')},t);
+  expect(u.repaymentUnresolved).toBe(true);
+  expect(getNextClarificationQuestion(u,'en')?.target).toBe('principal');
+  const withPrincipal=applyDirectAnswer(u,'principal','2000 rupees')!;
+  expect(withPrincipal.terms.principalPaise).toBe(200000);
+  expect(getNextClarificationQuestion(withPrincipal,'en')?.target).toBe('rate');
+  const resolved=applyDirectAnswer(withPrincipal,'rate','2200 rupees')!;
+  expect(resolved.repaymentUnresolved).toBe(false);
+  expect(resolved.parties).toEqual({lenderName:'Ram',borrowerName:'Krishna'});
+  expect(resolved.terms.durationMonths).toBe(6);
+  expect(getNextClarificationQuestion(resolved,'en')).toBeNull();
+  expect(calculateFinance(resolved.terms as Parameters<typeof calculateFinance>[0]).totalPaise).toBe(220000);
+});

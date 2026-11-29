@@ -128,7 +128,7 @@ export async function interpretDiscussion(turns: DiscussionTurn[], language: 'en
  * through the whole-discussion model. Never overwrite an established value here.
  */
 export function applyDirectAnswer(u: ConversationUnderstanding, target: UnderstandingTarget | undefined, text: string): ConversationUnderstanding | null {
-  if (u.semanticIssue || u.pendingConflict || u.repaymentUnresolved || u.parties.roleConflict || u.lastError) return null;
+  if (u.semanticIssue || u.pendingConflict || u.parties.roleConflict || u.lastError) return null;
   const clean = text.trim().replace(/[.!?।]+$/u,'').trim();
   const next = { ...u, segments: [...u.segments,text], parties: {...u.parties}, terms: {...u.terms} };
   if (target === 'parties' || target === 'parties_lender' || target === 'parties_borrower') {
@@ -148,10 +148,11 @@ export function applyDirectAnswer(u: ConversationUnderstanding, target: Understa
     next.terms.principalPaise = p.paise;
     return next;
   }
-  if (target === 'rate' && u.terms.rateBps === undefined && u.terms.principalPaise !== undefined) {
+  if (target === 'rate' && (u.repaymentUnresolved || u.terms.rateBps === undefined || (u.terms.fixedRepaymentPaise !== undefined && u.terms.fixedRepaymentPaise < (u.terms.principalPaise ?? 0))) && u.terms.principalPaise !== undefined) {
     const p = parseNumber(clean);
     if (p.status !== 'valid' || p.paise === undefined || p.paise < u.terms.principalPaise) return null;
     next.terms.fixedRepaymentPaise = p.paise;
+    next.repaymentUnresolved = false;
     next.terms.rateBps = 0;
     next.terms.ratePeriod = 'none';
     next.terms.method = 'none';
