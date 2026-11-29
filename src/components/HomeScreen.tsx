@@ -2,7 +2,7 @@ import React from 'react';
 import type { PersistedDraft } from '../engines/draft/draft';
 import { formatINR } from '../engines/conversation/formatting';
 
-export type ScreenId = 'home' | 'create' | 'demo' | 'verify';
+export type ScreenId = 'home' | 'voice' | 'create' | 'demo' | 'verify';
 
 interface HomeScreenProps {
   language: 'hi' | 'en';
@@ -94,6 +94,25 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         </h1>
         <p className="vachan-tagline">{strings.tagline}</p>
         <p className="vachan-subtitle">{strings.subtitle}</p>
+      </div>
+
+      <div className="vachan-mic-hero-wrap">
+        <button
+          type="button"
+          className="vachan-mic-hero-btn"
+          onClick={() => onNavigate('voice')}
+          aria-label={isHi ? 'बातचीत शुरू करें' : 'Start a conversation'}
+        >
+          <span className="vachan-mic-hero-orb" aria-hidden="true">🎤</span>
+          <span className="vachan-mic-hero-title">
+            {isHi ? 'बातचीत शुरू करें' : 'Start a conversation'}
+          </span>
+          <span className="vachan-mic-hero-desc">
+            {isHi
+              ? 'माइक्रोफ़ोन दबाएँ और आपस में बात करके वचन बनाएँ'
+              : 'Tap the microphone and talk together'}
+          </span>
+        </button>
       </div>
 
       <nav className="vachan-actions" aria-label="Primary actions">

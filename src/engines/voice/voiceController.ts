@@ -178,7 +178,14 @@ export class VoiceController {
     this.startListening(context);
   }
 
-  startListening(context: VoiceContextBinding): void {
+  startListening(
+    context: VoiceContextBinding,
+    options?: {
+      continuous?: boolean;
+      maxRestarts?: number;
+      onEndedUnexpectedly?: () => void;
+    }
+  ): void {
     if (this.disposed) return;
 
     if (!this.capabilities.canUseRecognition) {
@@ -203,127 +210,162 @@ export class VoiceController {
     this.cancelSynthesisOnly();
     this.activeContext = { ...context };
 
-    let rec: any;
-    try {
-      rec = new RecCtor();
-    } catch {
-      this.setState('unavailable');
-      this.callbacks.onFallbackToTyped('recognition_unavailable');
-      return;
-    }
+    const isContinuous = Boolean(options?.continuous);
+    const maxRestarts = options?.maxRestarts ?? 4;
+    let restartsUsed = 0;
 
-    rec.lang = context.language;
-    rec.continuous = false;
-    rec.interimResults = true;
-    rec.maxAlternatives = 1;
+    const launchAttempt = () => {
+      if (this.disposed || myToken !== this.generationToken) return;
 
-    let receivedFinal = false;
-
-    const isStale = () => {
-      if (this.disposed || myToken !== this.generationToken || !this.activeContext) return true;
-      return (
-        this.activeContext.sessionId !== context.sessionId ||
-        this.activeContext.step !== context.step ||
-        this.activeContext.clarifyField !== context.clarifyField ||
-        this.activeContext.reviewRevision !== context.reviewRevision ||
-        this.activeContext.role !== context.role ||
-        this.activeContext.language !== context.language
-      );
-    };
-
-    rec.onresult = (event: any) => {
-      if (isStale()) return;
-
-      let interim = '';
-      let finalText = '';
-
-      const results = event?.results;
-      if (results) {
-        for (let i = event.resultIndex ?? 0; i < results.length; i++) {
-          const r = results[i];
-          const transcript = r?.[0]?.transcript ?? '';
-          if (r?.isFinal) {
-            finalText += transcript;
-          } else {
-            interim += transcript;
-          }
-        }
-      }
-
-      if (interim.trim()) {
-        this.callbacks.onInterimTranscript(interim.trim());
-      }
-
-      if (finalText.trim()) {
-        receivedFinal = true;
-        this.abortRecognitionOnly();
-        this.setState('thinking');
-        this.callbacks.onFinalTranscript(finalText.trim(), { ...context });
-        if (myToken === this.generationToken && !this.disposed) {
-          this.setState('idle');
-        }
-      }
-    };
-
-    rec.onerror = (event: any) => {
-      if (isStale()) return;
-      this.abortRecognitionOnly();
-      const errCode = event?.error ?? 'unknown';
-
-      if (errCode === 'not-allowed' || errCode === 'service-not-allowed') {
-        this.capabilities = {
-          ...this.capabilities,
-          canUseRecognition: false,
-          unavailableReason: 'permission_denied',
-        };
-        this.setState('unavailable');
-        this.callbacks.onFallbackToTyped('permission_denied');
-        return;
-      }
-
-      if (errCode === 'audio-capture') {
-        this.capabilities = {
-          ...this.capabilities,
-          canUseRecognition: false,
-          unavailableReason: 'recognition_unavailable',
-        };
+      let rec: any;
+      try {
+        rec = new RecCtor();
+      } catch {
         this.setState('unavailable');
         this.callbacks.onFallbackToTyped('recognition_unavailable');
         return;
       }
 
-      if (errCode === 'no-speech' || errCode === 'aborted') {
-        this.setState('idle');
-        return;
-      }
+      rec.lang = context.language;
+      rec.continuous = isContinuous;
+      rec.interimResults = true;
+      rec.maxAlternatives = 1;
 
-      this.setState('error', `Speech recognition error: ${errCode}`);
+      let receivedFinal = false;
+
+      const isStale = () => {
+        if (this.disposed || myToken !== this.generationToken || !this.activeContext) return true;
+        return (
+          this.activeContext.sessionId !== context.sessionId ||
+          this.activeContext.step !== context.step ||
+          this.activeContext.clarifyField !== context.clarifyField ||
+          this.activeContext.reviewRevision !== context.reviewRevision ||
+          this.activeContext.role !== context.role ||
+          this.activeContext.language !== context.language
+        );
+      };
+
+      rec.onresult = (event: any) => {
+        if (isStale()) return;
+
+        let interim = '';
+        let finalText = '';
+
+        const results = event?.results;
+        if (results) {
+          for (let i = event.resultIndex ?? 0; i < results.length; i++) {
+            const r = results[i];
+            const transcript = r?.[0]?.transcript ?? '';
+            if (r?.isFinal) {
+              finalText += transcript;
+            } else {
+              interim += transcript;
+            }
+          }
+        }
+
+        if (interim.trim()) {
+          this.callbacks.onInterimTranscript(interim.trim());
+        }
+
+        if (finalText.trim()) {
+          receivedFinal = true;
+          if (isContinuous) {
+            // Keep continuous listening active across utterances
+            this.callbacks.onInterimTranscript('');
+            this.callbacks.onFinalTranscript(finalText.trim(), { ...context });
+          } else {
+            this.abortRecognitionOnly();
+            this.setState('thinking');
+            this.callbacks.onFinalTranscript(finalText.trim(), { ...context });
+            if (myToken === this.generationToken && !this.disposed) {
+              this.setState('idle');
+            }
+          }
+        }
+      };
+
+      rec.onerror = (event: any) => {
+        if (isStale()) return;
+        this.abortRecognitionOnly();
+        const errCode = event?.error ?? 'unknown';
+
+        if (errCode === 'not-allowed' || errCode === 'service-not-allowed') {
+          this.capabilities = {
+            ...this.capabilities,
+            canUseRecognition: false,
+            unavailableReason: 'permission_denied',
+          };
+          this.setState('unavailable');
+          this.callbacks.onFallbackToTyped('permission_denied');
+          return;
+        }
+
+        if (errCode === 'audio-capture') {
+          this.capabilities = {
+            ...this.capabilities,
+            canUseRecognition: false,
+            unavailableReason: 'recognition_unavailable',
+          };
+          this.setState('unavailable');
+          this.callbacks.onFallbackToTyped('recognition_unavailable');
+          return;
+        }
+
+        if (errCode === 'no-speech' || errCode === 'aborted') {
+          if (isContinuous && restartsUsed < maxRestarts) {
+            restartsUsed++;
+            launchAttempt();
+            return;
+          }
+          this.setState('idle');
+          options?.onEndedUnexpectedly?.();
+          return;
+        }
+
+        this.setState('error', `Speech recognition error: ${errCode}`);
+      };
+
+      rec.onend = () => {
+        if (isStale()) return;
+        this.abortRecognitionOnly();
+        if (isContinuous && restartsUsed < maxRestarts && this.state === 'listening') {
+          restartsUsed++;
+          launchAttempt();
+          return;
+        }
+        if ((!receivedFinal || isContinuous) && this.state === 'listening') {
+          this.setState('idle');
+          if (isContinuous) {
+            options?.onEndedUnexpectedly?.();
+          }
+        }
+      };
+
+      this.activeRecognition = rec;
+      this.setState('listening');
+
+      // Bounded recognition timeout (longer for continuous sessions, still bounded)
+      const timeoutMs = isContinuous ? Math.max(this.recognitionTimeoutMs, 60000) : this.recognitionTimeoutMs;
+      if (this.recognitionTimer) clearTimeout(this.recognitionTimer);
+      this.recognitionTimer = setTimeout(() => {
+        if (isStale()) return;
+        this.abortRecognitionOnly();
+        this.setState('idle');
+        if (isContinuous) {
+          options?.onEndedUnexpectedly?.();
+        }
+      }, timeoutMs);
+
+      try {
+        rec.start();
+      } catch {
+        this.abortRecognitionOnly();
+        this.setState('error', 'Could not start microphone recognition');
+      }
     };
 
-    rec.onend = () => {
-      if (isStale()) return;
-      this.abortRecognitionOnly();
-      if (!receivedFinal && this.state === 'listening') {
-        this.setState('idle');
-      }
-    };
-
-    this.activeRecognition = rec;
-    this.setState('listening');
-
-    // Bounded recognition timeout (prevents infinite listening or silence hang)
-    this.recognitionTimer = setTimeout(() => {
-      if (isStale()) return;
-      this.abortRecognitionOnly();
-      this.setState('idle');
-    }, this.recognitionTimeoutMs);
-
-    try {
-      rec.start();
-    } catch {
-      this.abortRecognitionOnly();
-      this.setState('error', 'Could not start microphone recognition');
-    }
+    launchAttempt();
   }
 
   stopListening(): void {
@@ -344,7 +386,8 @@ export class VoiceController {
   speak(
     text: string,
     lang: 'hi-IN' | 'en-IN',
-    speed: ReadingSpeed = 'normal'
+    speed: ReadingSpeed = 'normal',
+    onAfterSpeak?: () => void
   ): void {
     if (this.disposed || !text.trim()) return;
 
@@ -362,6 +405,7 @@ export class VoiceController {
         this.callbacks.onMissingVoiceOnce(lang);
       }
       if (this.state !== 'unavailable') this.setState('idle');
+      onAfterSpeak?.();
       return;
     }
 
@@ -387,6 +431,7 @@ export class VoiceController {
           this.callbacks.onMissingVoiceOnce(lang);
         }
         if (this.state !== 'unavailable') this.setState('idle');
+        onAfterSpeak?.();
         return;
       }
 
@@ -404,6 +449,7 @@ export class VoiceController {
         if (this.state === 'speaking') {
           this.setState(this.capabilities.canUseRecognition ? 'idle' : 'unavailable');
         }
+        onAfterSpeak?.();
       };
 
       utter.onend = finish;

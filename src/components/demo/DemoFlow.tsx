@@ -10,6 +10,13 @@ import {
   formatINR,
 } from '../../engines/conversation/formatting';
 import { sealReviewedAgreement } from '../../engines/conversation/sealing';
+import {
+  createEmptyUnderstanding,
+  processConversationSegment,
+  getNextClarificationQuestion,
+  buildSpokenAgreementSummary,
+} from '../../engines/conversation/understanding';
+import { findMatchingVoice } from '../../engines/voice/capabilities';
 import { generateAgreementId } from '../../engines/trust/id';
 import type { ExportPackage } from '../../engines/trust/schema';
 import {
@@ -154,7 +161,32 @@ export const DemoFlow: React.FC<Props> = ({
         break;
       }
       case 'COLLECT': {
-        setSimulatedLog(`[Simulated utterance] "${utterances.collectUtterance}"`);
+        const u = processConversationSegment(
+          createEmptyUnderstanding(),
+          utterances.collectUtterance
+        );
+        const q = getNextClarificationQuestion(u, language);
+        setSimulatedLog(
+          q
+            ? `[Simulated discussion] "${utterances.collectUtterance}" → Vachan asks: "${q.text}"`
+            : `[Simulated discussion] "${utterances.collectUtterance}"`
+        );
+        if (q && typeof window !== 'undefined' && window.speechSynthesis && typeof SpeechSynthesisUtterance !== 'undefined') {
+          try {
+            const voice = findMatchingVoice(
+              window.speechSynthesis.getVoices?.() ?? [],
+              language === 'hi' ? 'hi-IN' : 'en-IN'
+            );
+            if (voice) {
+              const utter = new SpeechSynthesisUtterance(q.text);
+              utter.voice = voice;
+              utter.lang = voice.lang;
+              window.speechSynthesis.speak(utter);
+            }
+          } catch {
+            // Ignore in headless/non-TTS environments
+          }
+        }
         dispatch({
           type: 'SUBMIT_COLLECT_UTTERANCE',
           text: utterances.collectUtterance,
@@ -187,7 +219,24 @@ export const DemoFlow: React.FC<Props> = ({
           setSimulatedLog('[Simulated] Overflow detected — paused for user edit');
           return;
         }
-        setSimulatedLog('[Simulated] Proceeding from Review to Borrower Handoff');
+        if (state.reviewSnapshot) {
+          const snap = state.reviewSnapshot;
+          const summary = buildSpokenAgreementSummary({
+            lang: language,
+            lenderName: snap.parties.lender.name,
+            borrowerName: snap.parties.borrower.name,
+            principalPaise: snap.terms.principalPaise,
+            totalPaise: snap.computed.totalPaise,
+            rateBps: snap.terms.rateBps,
+            ratePeriod: snap.terms.ratePeriod,
+            method: snap.terms.method,
+            durationMonths: snap.terms.durationMonths,
+            disbursementStatus: snap.disbursement.status,
+          });
+          setSimulatedLog(`[Simulated summary] "${summary}"`);
+        } else {
+          setSimulatedLog('[Simulated] Proceeding from Review to Borrower Handoff');
+        }
         dispatch({ type: 'PROCEED_TO_BORROWER_HANDOFF', revision: rev });
         break;
       }

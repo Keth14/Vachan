@@ -349,4 +349,29 @@ describe('VoiceController & Capabilities (SPEC 10, Pass 4 §3–6 & §16)', () =
     vi.advanceTimersByTime(500);
     expect(spoken1).toHaveLength(0);
   });
+
+  it('supports continuous listening with bounded restarts and onEndedUnexpectedly', () => {
+    const { ctrl, instances, finals } = createMockEnv();
+    const ended = vi.fn();
+    ctrl.startListening(baseCtx, {
+      continuous: true,
+      maxRestarts: 1,
+      onEndedUnexpectedly: ended,
+    });
+    expect(instances[0].continuous).toBe(true);
+    instances[0].onresult({
+      resultIndex: 0,
+      results: [{ isFinal: true, 0: { transcript: 'first segment' } }],
+    });
+    expect(finals).toHaveLength(1);
+    expect(ctrl.getState()).toBe('listening');
+
+    // First unexpected onend triggers bounded restart
+    instances[0].onend();
+    expect(instances).toHaveLength(2);
+    // Second unexpected onend exhausts maxRestarts and notifies
+    instances[1].onend();
+    expect(ended).toHaveBeenCalledTimes(1);
+    expect(ctrl.getState()).toBe('idle');
+  });
 });

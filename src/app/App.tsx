@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Header } from '../components/Header';
 import { HomeScreen, type ScreenId } from '../components/HomeScreen';
 import { AgreementFlow } from '../components/agreement/AgreementFlow';
+import { VoiceConversationFlow } from '../components/voice/VoiceConversationFlow';
 import { DemoFlow } from '../components/demo/DemoFlow';
 import { VerifyScreen } from '../components/VerifyScreen';
 import { ErrorBoundary } from '../components/ErrorBoundary';
@@ -79,6 +80,15 @@ export const App: React.FC = () => {
             pendingDraft={pendingDraft}
             onResumeDraft={handleResumeDraft}
             onDiscardDraft={handleDiscardDraft}
+          />
+        )}
+
+        {currentScreen === 'voice' && (
+          <VoiceConversationFlow
+            language={language}
+            onExitToHome={() => handleNavigate('home')}
+            onSwitchToTyped={() => handleNavigate('create')}
+            onVerifyPackage={handleVerifyFromSealed}
           />
         )}
 

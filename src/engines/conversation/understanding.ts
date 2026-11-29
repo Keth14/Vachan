@@ -1,0 +1,484 @@
+import { extractTerms, detectContradictions } from '../language';
+import { formatINR, amountToWords } from './formatting';
+import { normalizeAndValidateName } from './reducer';
+import type {
+  ClarifyField,
+  DisbursementStatus,
+  DraftTerms,
+} from './types';
+
+export type UnderstandingTarget =
+  | 'conflict'
+  | 'parties'
+  | ClarifyField
+  | 'disbursement';
+
+export interface ConversationConflict {
+  field: keyof DraftTerms;
+  existingValue: number | string;
+  proposedValue: number | string;
+}
+
+export interface ConversationUnderstanding {
+  segments: string[];
+  parties: {
+    lenderName?: string;
+    borrowerName?: string;
+    roleConflict?: boolean;
+  };
+  terms: DraftTerms;
+  disbursementStatus?: DisbursementStatus;
+  pendingConflict?: ConversationConflict;
+  lastError?: string;
+}
+
+export function createEmptyUnderstanding(): ConversationUnderstanding {
+  return {
+    segments: [],
+    parties: {},
+    terms: {},
+  };
+}
+
+const STOP_NAMES = new Set([
+  'i', 'me', 'my', 'you', 'your', 'him', 'her', 'his', 'hers', 'it', 'its',
+  'we', 'us', 'they', 'them', 'someone', 'anyone', 'money', 'rupees', 'rs',
+  'inr', 'yes', 'no', 'ok', 'okay', 'fine', 'sure', 'haan', 'nahi', 'na',
+  'the', 'a', 'an', 'some', 'much', 'many', 'twenty', 'ten', 'hundred',
+  'thousand', 'lakh', 'crore', 'interest', 'months', 'month', 'years', 'year',
+  'lend', 'lending', 'borrow', 'borrowing', 'give', 'giving', 'return',
+]);
+
+function cleanCandidateName(raw: string): string | undefined {
+  const trimmed = raw.replace(/[.,!?;:।"']+$/g, '').trim();
+  if (!trimmed) return undefined;
+  const lower = trimmed.toLowerCase();
+  if (STOP_NAMES.has(lower)) return undefined;
+  if (/^\d+$/.test(trimmed)) return undefined;
+  const res = normalizeAndValidateName(trimmed);
+  return res.valid ? res.normalized : undefined;
+}
+
+/**
+ * Extracts self-declared or addressed participant names & roles from natural conversation segments.
+ * Never invents names or roles when ambiguous.
+ */
+export function extractPartiesFromUtterance(text: string): {
+  lenderName?: string;
+  borrowerName?: string;
+} {
+  let lenderName: string | undefined;
+  let borrowerName: string | undefined;
+
+  const s = text.trim();
+
+  // 1. "My name is Ramesh. I'm lending (to) Suresh..." / "I am Ramesh ... lending Suresh"
+  const selfLend = s.match(
+    /(?:my\s+name\s+is|i\s+am|i'm)\s+([\p{L}\p{M}][\p{L}\p{M}\s]{0,30}?)[.,]?\s+(?:and\s+)?(?:i\s+am|i'm|i\s+will|i'll)\s+(?:lend|lending|give|giving)/iu
+  );
+  if (selfLend) {
+    lenderName = cleanCandidateName(selfLend[1]);
+  }
+
+  // 2. "My name is Suresh. I'm borrowing from Ramesh"
+  const selfBorrow = s.match(
+    /(?:my\s+name\s+is|i\s+am|i'm)\s+([\p{L}\p{M}][\p{L}\p{M}\s]{0,30}?)[.,]?\s+(?:and\s+)?(?:i\s+am|i'm|i\s+will|i'll)\s+(?:borrow|borrowing|taking)/iu
+  );
+  if (selfBorrow) {
+    borrowerName = cleanCandidateName(selfBorrow[1]);
+  }
+
+  // 3. "... lending (to) <Borrower>" / "give (it to) <Borrower>"
+  const lendTo = s.match(
+    /(?:lending|lend|giving)\s+(?:to\s+)?([\p{L}\p{M}]{2,25})(?=\s+(?:\d|ten|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|one|two|three|four|five|six|seven|eight|nine|hundred|thousand|lakh|crore|rs|rupees|₹|$)|[.,!?]|$)/iu
+  );
+  if (lendTo && !borrowerName) {
+    borrowerName = cleanCandidateName(lendTo[1]);
+  }
+
+  // 4. "<Lender> is lending (to) <Borrower>"
+  const namedLend = s.match(
+    /\b([\p{L}\p{M}]{2,25})\s+(?:is\s+)?lending\s+(?:to\s+)?([\p{L}\p{M}]{2,25})\b/iu
+  );
+  if (namedLend) {
+    lenderName = lenderName ?? cleanCandidateName(namedLend[1]);
+    borrowerName = borrowerName ?? cleanCandidateName(namedLend[2]);
+  }
+
+  // 5. "<Lender>, can you lend me ..." (borrower addressing lender)
+  const askLender = s.match(
+    /^([\p{L}\p{M}]{2,25})\s*,\s*(?:can|could|will|would)\s+you\s+(?:please\s+)?lend\s+me\b/iu
+  );
+  if (askLender && !lenderName) {
+    lenderName = cleanCandidateName(askLender[1]);
+  }
+
+  // 6. "Yes, <Borrower>. I'll give it to you" / "Sure, <Borrower>, I'll lend..."
+  const replyBorrower = s.match(
+    /^(?:yes|yeah|ok|okay|sure|fine|haan|ji)\s*,?\s*([\p{L}\p{M}]{2,25})\s*[.,!]\s*(?:i'll|i\s+will|i\s+can)\s+(?:give|lend)\b/iu
+  );
+  if (replyBorrower && !borrowerName) {
+    borrowerName = cleanCandidateName(replyBorrower[1]);
+  }
+
+  // 7. "borrowing from <Lender>" / "taking from <Lender>"
+  const borrowFrom = s.match(/(?:borrowing|borrow|taking)\s+from\s+([\p{L}\p{M}]{2,25})\b/iu);
+  if (borrowFrom && !lenderName) {
+    lenderName = cleanCandidateName(borrowFrom[1]);
+  }
+
+  // 8. Hindi: "मेरा नाम रमेश है ... सुरेश को दे"
+  const hiSelfLend = s.match(/मेरा\s+नाम\s+([\p{L}\p{M}]{2,25})\s+है/u);
+  if (hiSelfLend && !lenderName && /(?:दे\s+रहा|दे\s+रही|उधार\s+दे)/u.test(s)) {
+    lenderName = cleanCandidateName(hiSelfLend[1]);
+  }
+  const hiToBorrower = s.match(/([\p{L}\p{M}]{2,25})\s+को\s+(?:\d|रुपये|पैसे|उधार|दे)/u);
+  if (hiToBorrower && !borrowerName) {
+    borrowerName = cleanCandidateName(hiToBorrower[1]);
+  }
+
+  return { lenderName, borrowerName };
+}
+
+export function extractDisbursementFromUtterance(
+  text: string
+): { status?: DisbursementStatus; partialError?: string } {
+  const lower = text.toLowerCase();
+  if (
+    /\b(partial|half|partly|some\s+of\s+the\s+money)\b/i.test(lower) ||
+    /(आधा|कुछ\s+हिस्सा)/u.test(text)
+  ) {
+    return {
+      partialError:
+        'Partial disbursement is not supported in Vachan v0.1. Please state whether the full amount was received or not yet received.',
+    };
+  }
+  if (
+    /\b(not\s+yet|haven't\s+received|hasn't\s+received|not\s+received|will\s+receive\s+later|later)\b/i.test(
+      lower
+    ) ||
+    /(अभी\s+नहीं\s+मिला|नहीं\s+मिला|बाद\s+में\s+मिलेगा)/u.test(text)
+  ) {
+    return { status: 'not_yet_received' };
+  }
+  if (
+    /\b(i've\s+received|i\s+have\s+received|received\s+the\s+money|received\s+in\s+full|already\s+received|got\s+the\s+money|got\s+it)\b/i.test(
+      lower
+    ) ||
+    /(मिल\s+गया|मिल\s+गए|पूरा\s+पैसा\s+मिल)/u.test(text)
+  ) {
+    return { status: 'received_in_full' };
+  }
+  return {};
+}
+
+const PURE_ACKNOWLEDGEMENT =
+  /^(?:yes|yeah|yep|ok|okay|fine|sure|that's\s+fine|thats\s+fine|agreed|alright|right|haan|han|ji|theek\s+hai|thik\s+hai|sahi\s+hai|ठीक\s+है|हाँ|जी|जी\s+हाँ)[.!,\s]*$/iu;
+
+function normalizeInvariants(terms: DraftTerms): DraftTerms {
+  const out: DraftTerms = { ...terms };
+  if (out.rateBps === 0) {
+    out.ratePeriod = 'none';
+    out.method = 'none';
+  } else if (out.rateBps !== undefined && out.rateBps > 0) {
+    if (out.ratePeriod === 'none') delete out.ratePeriod;
+    if (out.method === 'none') delete out.method;
+  }
+  return out;
+}
+
+/**
+ * Accumulates a single spoken/typed conversation segment into the provisional understanding.
+ * Distinguishes acknowledgements, new terms, contradictions, and unsupported requests.
+ */
+export function processConversationSegment(
+  current: ConversationUnderstanding,
+  rawText: string,
+  expectedTarget?: UnderstandingTarget
+): ConversationUnderstanding {
+  const text = rawText.trim();
+  if (!text) return current;
+
+  const next: ConversationUnderstanding = {
+    segments: [...current.segments, text],
+    parties: { ...current.parties },
+    terms: { ...current.terms },
+    disbursementStatus: current.disbursementStatus,
+    pendingConflict: current.pendingConflict,
+    lastError: undefined,
+  };
+
+  // Pure conversational acknowledgements ("That's fine", "Okay", "ठीक है") do not mutate terms
+  if (PURE_ACKNOWLEDGEMENT.test(text)) {
+    return next;
+  }
+
+  // 1. Extract participant names & roles
+  const partiesFound = extractPartiesFromUtterance(text);
+  if (partiesFound.lenderName) {
+    if (
+      next.parties.lenderName &&
+      next.parties.lenderName.toLowerCase() !== partiesFound.lenderName.toLowerCase()
+    ) {
+      next.parties.roleConflict = true;
+    } else {
+      next.parties.lenderName = partiesFound.lenderName;
+    }
+  }
+  if (partiesFound.borrowerName) {
+    if (
+      next.parties.borrowerName &&
+      next.parties.borrowerName.toLowerCase() !== partiesFound.borrowerName.toLowerCase()
+    ) {
+      next.parties.roleConflict = true;
+    } else {
+      next.parties.borrowerName = partiesFound.borrowerName;
+    }
+  }
+
+  // 2. Extract disbursement status
+  const disbFound = extractDisbursementFromUtterance(text);
+  if (disbFound.partialError) {
+    next.lastError = disbFound.partialError;
+    return next;
+  }
+  if (disbFound.status) {
+    next.disbursementStatus = disbFound.status;
+  }
+
+  // 3. Extract financial terms via frozen language engine
+  const expectedField: ClarifyField | undefined =
+    expectedTarget &&
+    expectedTarget !== 'conflict' &&
+    expectedTarget !== 'parties' &&
+    expectedTarget !== 'disbursement'
+      ? expectedTarget
+      : undefined;
+
+  let termInput = text.replace(/[.,!?।]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (
+    !/\d|\bpercent\b|%/i.test(termInput) &&
+    /\b(?:no\s+(?:extra\s+|additional\s+)?interest|without\s+(?:any\s+)?interest|just\s+the\s+(?:money|amount)\s+borrowed)\b/i.test(
+      termInput
+    )
+  ) {
+    termInput = termInput.replace(
+      /\b(?:no\s+(?:extra\s+|additional\s+)?interest|without\s+(?:any\s+)?interest|just\s+the\s+(?:money|amount)\s+borrowed)\b/gi,
+      'zero interest'
+    );
+  }
+  const extracted = extractTerms(termInput, { expectedField });
+
+  if (extracted.unsupportedUnits.length > 0) {
+    next.lastError =
+      'Vachan v0.1 works in whole months only. Please state the duration in months.';
+    return next;
+  }
+  if (extracted.errors.length > 0) {
+    next.lastError = extracted.errors[0].message;
+    return next;
+  }
+  if (extracted.ambiguities.length > 0) {
+    next.lastError = extracted.ambiguities[0].reason;
+    return next;
+  }
+
+  const contradictions = detectContradictions(next.terms, extracted);
+  if (contradictions.hasContradiction && contradictions.contradictions.length > 0) {
+    const c = contradictions.contradictions[0];
+    next.pendingConflict = {
+      field: c.field,
+      existingValue: c.existingValue,
+      proposedValue: c.proposedValue,
+    };
+    return next;
+  }
+
+  if (extracted.principalPaise !== undefined) {
+    next.terms.principalPaise = extracted.principalPaise;
+  }
+  if (extracted.rateBps !== undefined) {
+    next.terms.rateBps = extracted.rateBps;
+  }
+  if (extracted.ratePeriod !== undefined && extracted.ratePeriod !== 'missing') {
+    next.terms.ratePeriod = extracted.ratePeriod;
+  }
+  if (extracted.method !== undefined) {
+    next.terms.method = extracted.method;
+  }
+  if (extracted.durationMonths !== undefined) {
+    next.terms.durationMonths = extracted.durationMonths;
+  }
+
+  next.terms = normalizeInvariants(next.terms);
+  return next;
+}
+
+export function resolveUnderstandingConflict(
+  current: ConversationUnderstanding,
+  choice: 'keep_existing' | 'use_proposed'
+): ConversationUnderstanding {
+  if (!current.pendingConflict) return current;
+  let nextTerms = { ...current.terms };
+  if (choice === 'use_proposed') {
+    (nextTerms as any)[current.pendingConflict.field] = current.pendingConflict.proposedValue;
+  }
+  nextTerms = normalizeInvariants(nextTerms);
+  return {
+    ...current,
+    terms: nextTerms,
+    pendingConflict: undefined,
+    lastError: undefined,
+  };
+}
+
+export interface ClarificationPrompt {
+  target: UnderstandingTarget;
+  text: string;
+}
+
+/**
+ * Inspects accumulated understanding and returns the next plain-language spoken question
+ * for whatever remains missing, ambiguous, or conflicting (or null if complete).
+ */
+export function getNextClarificationQuestion(
+  u: ConversationUnderstanding,
+  lang: 'hi' | 'en'
+): ClarificationPrompt | null {
+  const isHi = lang === 'hi';
+
+  if (u.pendingConflict) {
+    const c = u.pendingConflict;
+    let existingLabel = String(c.existingValue);
+    let proposedLabel = String(c.proposedValue);
+    if (c.field === 'principalPaise') {
+      existingLabel = formatINR(Number(c.existingValue));
+      proposedLabel = formatINR(Number(c.proposedValue));
+    } else if (c.field === 'rateBps') {
+      existingLabel = `${Number(c.existingValue) / 100}%`;
+      proposedLabel = `${Number(c.proposedValue) / 100}%`;
+    }
+    return {
+      target: 'conflict',
+      text: isHi
+        ? `दो अलग बातें आई हैं: ${existingLabel} या ${proposedLabel}। कृपया साफ बताइए कौन-सा सही है?`
+        : `Two different values were mentioned: ${existingLabel} or ${proposedLabel}. Which one should we use?`,
+    };
+  }
+
+  if (u.parties.roleConflict || !u.parties.lenderName || !u.parties.borrowerName) {
+    return {
+      target: 'parties',
+      text: isHi
+        ? 'कृपया साफ बताइए: पैसा कौन दे रहा है और कौन उधार ले रहा है?'
+        : 'Who is lending the money, and who is borrowing it?',
+    };
+  }
+
+  if (u.terms.principalPaise === undefined) {
+    return {
+      target: 'principal',
+      text: isHi
+        ? 'कितने रुपये उधार दिए जा रहे हैं?'
+        : 'How much money is being lent?',
+    };
+  }
+
+  if (u.terms.rateBps === undefined) {
+    return {
+      target: 'rate',
+      text: isHi
+        ? 'क्या उधार लेने वाला सिर्फ़ उतनी ही रकम लौटाएगा, या कुछ ब्याज भी लगेगा? अगर ब्याज है तो प्रति सौ रुपये कितना लगेगा?'
+        : 'Will the borrower return just the money borrowed, or will there be extra interest? If there is interest, how much per hundred rupees?',
+    };
+  }
+
+  if (u.terms.rateBps > 0 && u.terms.ratePeriod === undefined) {
+    return {
+      target: 'ratePeriod',
+      text: isHi
+        ? 'यह ब्याज हर महीने लगेगा या हर साल?'
+        : 'Does that interest apply every month, or every year?',
+    };
+  }
+
+  if (u.terms.rateBps > 0 && u.terms.method === undefined) {
+    return {
+      target: 'method',
+      text: isHi
+        ? 'क्या ब्याज सिर्फ़ मूल रकम पर लगेगा (साधारण ब्याज), या हर महीने बचे ब्याज पर भी ब्याज जुड़ेगा (चक्रवृद्धि)?'
+        : 'Is that simple interest on the original amount only, or compound interest where unpaid interest adds up each month?',
+    };
+  }
+
+  if (u.terms.durationMonths === undefined) {
+    return {
+      target: 'durationMonths',
+      text: isHi
+        ? 'पैसे कितने महीनों में लौटाए जाएँगे?'
+        : 'In how many months will the money be returned?',
+    };
+  }
+
+  if (u.disbursementStatus === undefined) {
+    return {
+      target: 'disbursement',
+      text: isHi
+        ? `क्या ${u.parties.borrowerName} को पूरा पैसा पहले ही मिल चुका है, या अभी मिलना बाकी है?`
+        : `Has ${u.parties.borrowerName} already received the money in full, or not yet?`,
+    };
+  }
+
+  return null;
+}
+
+/**
+ * Generates a plain-language spoken summary of the finalized agreement for Review.
+ */
+export function buildSpokenAgreementSummary(params: {
+  lang: 'hi' | 'en';
+  lenderName: string;
+  borrowerName: string;
+  principalPaise: number;
+  totalPaise: number;
+  rateBps: number;
+  ratePeriod: 'month' | 'year' | 'none';
+  method: 'simple' | 'compound_monthly' | 'none';
+  durationMonths: number;
+  disbursementStatus: DisbursementStatus;
+}): string {
+  const {
+    lang,
+    lenderName,
+    borrowerName,
+    principalPaise,
+    totalPaise,
+    rateBps,
+    ratePeriod,
+    method,
+    durationMonths,
+    disbursementStatus,
+  } = params;
+
+  if (lang === 'hi') {
+    const interestLine =
+      rateBps === 0
+        ? 'इस पर कोई अतिरिक्त ब्याज नहीं है।'
+        : `ब्याज दर ${rateBps / 100} प्रतिशत ${ratePeriod === 'month' ? 'प्रति माह' : 'प्रति वर्ष'} (${method === 'simple' ? 'साधारण ब्याज' : 'चक्रवृद्धि मासिक'}) है।`;
+    const disbLine =
+      disbursementStatus === 'received_in_full'
+        ? `${borrowerName} को पूरा पैसा मिल चुका है।`
+        : `${borrowerName} को पैसा अभी मिलना बाकी है।`;
+    return `${lenderName}, ${borrowerName} को ${amountToWords(principalPaise, 'hi')} दे रहे हैं। ${borrowerName} ${durationMonths} महीने बाद कुल ${amountToWords(totalPaise, 'hi')} लौटाएँगे। ${interestLine} ${disbLine} क्या यह सारी जानकारी सही है?`;
+  }
+
+  const interestLine =
+    rateBps === 0
+      ? 'There is no additional interest.'
+      : `The interest is ${rateBps / 100} percent per ${ratePeriod} (${method === 'simple' ? 'simple interest' : 'compound monthly'}).`;
+  const disbLine =
+    disbursementStatus === 'received_in_full'
+      ? `${borrowerName} has already received the money in full.`
+      : `${borrowerName} has not yet received the money.`;
+  return `${lenderName} is lending ${borrowerName} ${amountToWords(principalPaise, 'en')}. ${borrowerName} will return ${amountToWords(totalPaise, 'en')} after ${durationMonths} months. ${interestLine} ${disbLine} Is this information correct?`;
+}

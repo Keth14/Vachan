@@ -15,7 +15,7 @@ export const PlaceholderScreen: React.FC<PlaceholderScreenProps> = ({
   const isHi = language === 'hi';
 
   const details: Record<
-    Exclude<ScreenId, 'home'>,
+    Exclude<ScreenId, 'home' | 'voice'>,
     { title: string; pass: string; note: string }
   > = {
     create: {
@@ -41,7 +41,7 @@ export const PlaceholderScreen: React.FC<PlaceholderScreenProps> = ({
     },
   };
 
-  const current = screen !== 'home' ? details[screen] : details.create;
+  const current = screen !== 'home' && screen !== 'voice' ? details[screen] : details.create;
 
   return (
     <main className="vachan-placeholder">
