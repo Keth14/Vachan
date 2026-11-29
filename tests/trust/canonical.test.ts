@@ -144,6 +144,60 @@ describe('Canonical JSON and SHA-256 (SPEC 11.1)', () => {
       cycle.self = cycle;
       expect(() => canonicalize(cycle)).toThrow(CanonicalizationError);
     });
+
+    it('rejects symbol-keyed properties on plain objects and arrays', () => {
+      const sym = Symbol('secret');
+      const objWithSym = { a: 1, [sym]: 'hidden' };
+      expect(() => canonicalize(objWithSym)).toThrow(CanonicalizationError);
+
+      const arrWithSym: any = [1, 2, 3];
+      arrWithSym[sym] = 'hidden';
+      expect(() => canonicalize(arrWithSym)).toThrow(CanonicalizationError);
+    });
+
+    it('rejects non-enumerable properties on plain objects', () => {
+      const obj: any = { a: 1 };
+      Object.defineProperty(obj, 'hidden', {
+        value: 'secret',
+        enumerable: false,
+        configurable: true,
+      });
+      expect(() => canonicalize(obj)).toThrow(CanonicalizationError);
+    });
+
+    it('rejects accessor properties (getters and setters)', () => {
+      const objWithGetter = {
+        a: 1,
+        get b() {
+          return 2;
+        },
+      };
+      expect(() => canonicalize(objWithGetter)).toThrow(CanonicalizationError);
+
+      const objWithSetter = {
+        a: 1,
+        set b(_val: any) {},
+      };
+      expect(() => canonicalize(objWithSetter)).toThrow(CanonicalizationError);
+    });
+
+    it('rejects arrays containing additional or named properties', () => {
+      const arrWithProp: any = [1, 2, 3];
+      arrWithProp.extra = 'malicious';
+      expect(() => canonicalize(arrWithProp)).toThrow(CanonicalizationError);
+
+      const arrWithNegative: any = [1, 2, 3];
+      arrWithNegative['-1'] = 'malicious';
+      expect(() => canonicalize(arrWithNegative)).toThrow(CanonicalizationError);
+    });
+
+    it('rejects sparse arrays with holes', () => {
+      const sparseArr = new Array(3);
+      sparseArr[0] = 1;
+      sparseArr[2] = 3;
+      // index 1 is a hole
+      expect(() => canonicalize(sparseArr)).toThrow(CanonicalizationError);
+    });
   });
 
   describe('canonicalizeToBytes', () => {

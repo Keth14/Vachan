@@ -85,9 +85,46 @@ function canonicalizeValue(val: unknown, seen: Set<object>): string {
     seen.add(obj);
 
     try {
+      // Reject any object with symbol-keyed properties
+      if (Object.getOwnPropertySymbols(obj).length > 0) {
+        throw new CanonicalizationError('Symbol-keyed properties are not supported in canonical JSON');
+      }
+
+      const descriptors = Object.getOwnPropertyDescriptors(obj);
+
+      // Check for accessor properties (getters/setters) across all objects and arrays
+      for (const [propName, desc] of Object.entries(descriptors)) {
+        if (desc.get || desc.set) {
+          throw new CanonicalizationError(
+            `Accessor property (getter/setter) '${propName}' is not supported in canonical JSON`
+          );
+        }
+      }
+
       if (Array.isArray(obj)) {
+        // For arrays, ensure no additional non-index properties or non-enumerable properties
+        const propNames = Object.getOwnPropertyNames(obj);
+        if (propNames.length !== obj.length + 1) {
+          throw new CanonicalizationError(
+            'Arrays with additional, negative, or named properties are not supported in canonical JSON'
+          );
+        }
+
+        // Check for non-enumerable properties on array (other than 'length')
+        for (const [propName, desc] of Object.entries(descriptors)) {
+          if (propName !== 'length' && !desc.enumerable) {
+            throw new CanonicalizationError(
+              `Non-enumerable property '${propName}' on array is not supported in canonical JSON`
+            );
+          }
+        }
+
+        // Check for sparse array holes
         const parts: string[] = [];
         for (let i = 0; i < obj.length; i++) {
+          if (!(i in obj)) {
+            throw new CanonicalizationError('Sparse arrays are not supported in canonical JSON');
+          }
           parts.push(canonicalizeValue(obj[i], seen));
         }
         return `[${parts.join(',')}]`;
@@ -99,6 +136,15 @@ function canonicalizeValue(val: unknown, seen: Set<object>): string {
         throw new CanonicalizationError(
           `Non-plain object type rejected: ${obj.constructor?.name ?? 'Unknown'}`
         );
+      }
+
+      // Check for non-enumerable properties on plain object
+      for (const [propName, desc] of Object.entries(descriptors)) {
+        if (!desc.enumerable) {
+          throw new CanonicalizationError(
+            `Non-enumerable property '${propName}' is not supported in canonical JSON`
+          );
+        }
       }
 
       // Plain object: sort keys lexicographically (UTF-16 code unit ordering)

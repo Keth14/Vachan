@@ -124,9 +124,9 @@ Vachan enforces defense-in-depth through architectural constraints:
 1. **Zero Runtime Network Calls:** The application makes no `fetch`, `XMLHttpRequest`, `WebSocket`, or beacon calls.
 2. **Strict Content Security Policy (CSP):**
    ```text
-   default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none';
+   default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none';
    ```
-   *Note: `style-src 'unsafe-inline'` is used exclusively for localized Vite styling transitions and component state styling.*
+   *Note: Zero inline styles or eval are used in production; all assets and fonts are self-hosted.*
 3. **No Dynamic Code Execution:** Prohibits `eval`, `new Function`, `dangerouslySetInnerHTML`, and inline event attributes.
 4. **Ephemerality of Private Keys:** Private signing keys are generated in session memory using `crypto.getRandomValues()` and are never stored in `localStorage`, cookies, or exported packages.
 5. **No Secrets or Tracking:** No analytics, trackers, telemetry, or third-party SDKs.

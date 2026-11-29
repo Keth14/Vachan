@@ -20,7 +20,8 @@ FROM nginxinc/nginx-unprivileged:1.27.2-alpine AS runner
 
 USER nginx
 
-# Custom unprivileged Nginx configuration on port 3000
+# Custom unprivileged Nginx configuration and security headers
+COPY security-headers.conf /etc/nginx/security-headers.conf
 COPY nginx.conf /etc/nginx/nginx.conf
 
 # Copy production static assets
@@ -30,7 +31,7 @@ COPY --from=builder /app/dist /usr/share/nginx/html
 EXPOSE 3000
 
 # Healthcheck
-HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
-  CMD wget -qO- http://localhost:3000/healthz || exit 1
+HEALTHCHECK --interval=10s --timeout=3s --start-period=3s --retries=3 \
+  CMD wget -qO- http://127.0.0.1:3000/healthz || exit 1
 
 CMD ["nginx", "-g", "daemon off;"]

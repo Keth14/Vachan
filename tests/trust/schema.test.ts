@@ -106,4 +106,83 @@ describe('Schema Strictness (SPEC 6.3, 6.4)', () => {
     };
     expect(EnvelopeSchema.safeParse(badEnvelope).success).toBe(false);
   });
+
+  describe('Approved Constants & Regression Tests', () => {
+    it('rejects misleading identity disclaimer claims', () => {
+      const misleadingIdentity = {
+        ...goldenRecord,
+        disclaimers: {
+          ...goldenRecord.disclaimers,
+          identity: 'Identity verified with Aadhaar / Passport.',
+        },
+      };
+      const res = AgreementRecordSchema.safeParse(misleadingIdentity);
+      expect(res.success).toBe(false);
+    });
+
+    it('rejects misleading legal disclaimer claims', () => {
+      const misleadingLegal = {
+        ...goldenRecord,
+        disclaimers: {
+          ...goldenRecord.disclaimers,
+          legal: 'Legally binding personal loan contract under Indian Contract Act.',
+        },
+      };
+      const res = AgreementRecordSchema.safeParse(misleadingLegal);
+      expect(res.success).toBe(false);
+    });
+
+    it('rejects modified notRecorded text', () => {
+      const misleadingNotRecorded = {
+        ...goldenRecord,
+        notRecorded: 'This record covers all terms agreed orally including collateral.',
+      };
+      const res = AgreementRecordSchema.safeParse(misleadingNotRecorded);
+      expect(res.success).toBe(false);
+    });
+
+    it('rejects control characters in participant names', () => {
+      const withNullChar = {
+        ...goldenRecord,
+        parties: {
+          ...goldenRecord.parties,
+          borrower: { name: 'Test\u0000Borrower' },
+        },
+      };
+      expect(AgreementRecordSchema.safeParse(withNullChar).success).toBe(false);
+
+      const withEscapeChar = {
+        ...goldenRecord,
+        parties: {
+          ...goldenRecord.parties,
+          borrower: { name: 'Test\u001BBorrower' },
+        },
+      };
+      expect(AgreementRecordSchema.safeParse(withEscapeChar).success).toBe(false);
+
+      const withBellChar = {
+        ...goldenRecord,
+        parties: {
+          ...goldenRecord.parties,
+          borrower: { name: 'Test\u0007Borrower' },
+        },
+      };
+      expect(AgreementRecordSchema.safeParse(withBellChar).success).toBe(false);
+    });
+
+    it('accepts valid approved Hindi constants for hi-IN record', () => {
+      const hindiRecord = {
+        ...goldenRecord,
+        language: 'hi-IN',
+        notRecorded:
+          'यह रिकॉर्ड सिर्फ़ रकम, ब्याज, अवधि, अंत में एक भुगतान और पैसे मिलने की स्थिति दर्ज करता है। इसके अलावा जो भी तय हुआ है, वह दर्ज नहीं है।',
+        disclaimers: {
+          identity: 'नाम खुद बताए गए हैं, सत्यापित नहीं।',
+          legal: 'यह सिर्फ़ बातचीत का रिकॉर्ड है। नाम खुद बताए गए हैं, सत्यापित नहीं। यह कानूनी सलाह नहीं है।',
+          time: 'समय डिवाइस द्वारा दर्ज है।',
+        },
+      };
+      expect(AgreementRecordSchema.safeParse(hindiRecord).success).toBe(true);
+    });
+  });
 });

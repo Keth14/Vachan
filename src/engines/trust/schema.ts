@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
-const FORBIDDEN_CONTROL_CHARS = /[\u007F-\u009F]/;
+// Full control characters pattern (U+0000 to U+001F, U+007F, U+0080 to U+009F)
+const CONTROL_CHARS = /[\u0000-\u001F\u007F-\u009F]/;
 const LONE_SURROGATES = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 const DOUBLE_SPACE = / {2,}/;
 
@@ -12,7 +13,7 @@ export function isCanonicalString(s: string): boolean {
   }
 
   if (s.normalize('NFC') !== s) return false;
-  if (FORBIDDEN_CONTROL_CHARS.test(s)) return false;
+  if (CONTROL_CHARS.test(s)) return false;
   if (s.trim() !== s) return false;
   if (DOUBLE_SPACE.test(s)) return false;
 
@@ -25,11 +26,33 @@ export const CanonicalStringSchema = z
     message: 'string not in canonical form',
   });
 
+// Approved constant texts (SPEC Section 6.3, 6.6, and Appendix A)
+export const APPROVED_NOT_RECORDED_EN =
+  'This record covers only: amount, interest, duration, one payment at the end, and whether the money was received. Anything else the parties agreed is not recorded.';
+
+export const APPROVED_NOT_RECORDED_HI =
+  'यह रिकॉर्ड सिर्फ़ रकम, ब्याज, अवधि, अंत में एक भुगतान और पैसे मिलने की स्थिति दर्ज करता है। इसके अलावा जो भी तय हुआ है, वह दर्ज नहीं है।';
+
+export const APPROVED_DISCLAIMER_IDENTITY_EN = 'Names are self-declared and not verified.';
+export const APPROVED_DISCLAIMER_IDENTITY_HI = 'नाम खुद बताए गए हैं, सत्यापित नहीं।';
+
+export const APPROVED_DISCLAIMER_LEGAL_EN = 'Record of what was said. Not legal advice.';
+export const APPROVED_DISCLAIMER_LEGAL_HI =
+  'यह सिर्फ़ बातचीत का रिकॉर्ड है। नाम खुद बताए गए हैं, सत्यापित नहीं। यह कानूनी सलाह नहीं है।';
+
+export const APPROVED_DISCLAIMER_TIME_EN = 'Timestamps are device-reported.';
+export const APPROVED_DISCLAIMER_TIME_HI = 'समय डिवाइस द्वारा दर्ज है।';
+
 export const PartySchema = z
   .object({
-    name: CanonicalStringSchema.refine((val) => val.length >= 1 && val.length <= 40, {
-      message: 'Name must be between 1 and 40 characters',
-    }),
+    name: z
+      .string()
+      .refine(
+        (val) => isCanonicalString(val) && !CONTROL_CHARS.test(val) && val.length >= 1 && val.length <= 40,
+        {
+          message: 'Name must be 1 to 40 characters in canonical form without control characters',
+        }
+      ),
   })
   .strict();
 
@@ -130,9 +153,18 @@ export const ConfirmationItemSchema = z
 
 export const DisclaimersSchema = z
   .object({
-    identity: CanonicalStringSchema,
-    legal: CanonicalStringSchema,
-    time: CanonicalStringSchema,
+    identity: z.string().refine(
+      (val) => val === APPROVED_DISCLAIMER_IDENTITY_EN || val === APPROVED_DISCLAIMER_IDENTITY_HI,
+      { message: 'Identity disclaimer must match approved constant text' }
+    ),
+    legal: z.string().refine(
+      (val) => val === APPROVED_DISCLAIMER_LEGAL_EN || val === APPROVED_DISCLAIMER_LEGAL_HI,
+      { message: 'Legal disclaimer must match approved constant text' }
+    ),
+    time: z.string().refine(
+      (val) => val === APPROVED_DISCLAIMER_TIME_EN || val === APPROVED_DISCLAIMER_TIME_HI,
+      { message: 'Time disclaimer must match approved constant text' }
+    ),
   })
   .strict();
 
@@ -150,10 +182,46 @@ export const AgreementRecordSchema = z
     disbursement: DisbursementSchema,
     comprehension: ComprehensionSchema,
     confirmations: z.array(ConfirmationItemSchema),
-    notRecorded: CanonicalStringSchema,
+    notRecorded: z.string().refine(
+      (val) => val === APPROVED_NOT_RECORDED_EN || val === APPROVED_NOT_RECORDED_HI,
+      { message: 'notRecorded must match approved constant text' }
+    ),
     disclaimers: DisclaimersSchema,
   })
-  .strict();
+  .strict()
+  .superRefine((record, ctx) => {
+    // If language is en-IN, ensure English constants are used
+    if (record.language === 'en-IN') {
+      if (record.notRecorded !== APPROVED_NOT_RECORDED_EN) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: 'English records must use English notRecorded text',
+          path: ['notRecorded'],
+        });
+      }
+      if (record.disclaimers.identity !== APPROVED_DISCLAIMER_IDENTITY_EN) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: 'English records must use English identity disclaimer',
+          path: ['disclaimers', 'identity'],
+        });
+      }
+      if (record.disclaimers.legal !== APPROVED_DISCLAIMER_LEGAL_EN) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: 'English records must use English legal disclaimer',
+          path: ['disclaimers', 'legal'],
+        });
+      }
+      if (record.disclaimers.time !== APPROVED_DISCLAIMER_TIME_EN) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: 'English records must use English time disclaimer',
+          path: ['disclaimers', 'time'],
+        });
+      }
+    }
+  });
 
 export const EnvelopeSchema = z
   .object({
