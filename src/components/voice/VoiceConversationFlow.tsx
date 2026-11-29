@@ -25,6 +25,7 @@ import { parseNumber, interpretConsent } from '../../engines/language';
 import { generateAgreementId } from '../../engines/trust/id';
 import type { ExportPackage } from '../../engines/trust/schema';
 import { SealedView } from '../agreement/SealedView';
+import { extractSemantic, getSemanticStatus, type SemanticStatus, type SemanticTurn } from '../../engines/conversation/semantic';
 
 export type VoiceStage =
   | 'START'
@@ -81,6 +82,18 @@ export const VoiceConversationFlow: React.FC<Props> = ({
   const [sealedPkg, setSealedPkg] = useState<ExportPackage | null>(null);
   const [rejectionSource, setRejectionSource] = useState<'borrower' | 'lender'>('borrower');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [semanticStatus, setSemanticStatus] = useState<SemanticStatus>({mode:'disabled',ready:false});
+  const [semanticBusy, setSemanticBusy] = useState(false);
+  const [semanticFailed, setSemanticFailed] = useState(false);
+  const [explicitBasic, setExplicitBasic] = useState(false);
+  const semanticStatusRef = useRef<SemanticStatus>({mode:'disabled',ready:false});
+  const semanticTurnsRef = useRef<SemanticTurn[]>([]);
+  const semanticRequestRef = useRef<AbortController | null>(null);
+  const semanticQuestionRef = useRef<string | undefined>(undefined);
+  const basicRef = useRef(false);
+  const semanticEnabled = () => semanticStatusRef.current.mode !== 'disabled' && !basicRef.current;
+  const useSemantic = () => semanticEnabled();
+
 
   const sessionIdRef = useRef(`voice-${Date.now()}`);
   const agreementIdRef = useRef<string | null>(null);
@@ -112,6 +125,15 @@ export const VoiceConversationFlow: React.FC<Props> = ({
   const borrowerConfViaRef = useRef(borrowerConfVia);
   borrowerConfViaRef.current = borrowerConfVia;
 
+  useEffect(() => {
+    const abort = new AbortController();
+    getSemanticStatus(abort.signal).then(s => {
+      if(abort.signal.aborted)return;
+      semanticStatusRef.current = s;
+      setSemanticStatus(s);
+    });
+    return () => {abort.abort();semanticRequestRef.current?.abort();};
+  }, []);
   const makeContext = (s: VoiceStage): VoiceContextBinding => ({
     sessionId: sessionIdRef.current,
     step: s === 'START' ? 'CONSENT' : s === 'LISTEN' ? 'COLLECT' : (s as any),
@@ -132,6 +154,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
     continuous = false
   ) => {
     stageRef.current = targetStage;
+    semanticQuestionRef.current = targetStage === 'CLARIFY' || targetStage === 'REVIEW' ? promptText : undefined;
     setSpokenNotice(promptText);
     const ctrl = voiceCtrlRef.current;
     if (!ctrl) return;
@@ -210,6 +233,10 @@ export const VoiceConversationFlow: React.FC<Props> = ({
     if (previousLanguageRef.current === langTag) return;
     previousLanguageRef.current = langTag;
     if (stageRef.current === 'SEALED') return;
+    semanticRequestRef.current?.abort();
+    semanticRequestRef.current=null;
+    setSemanticBusy(false);
+    setSemanticFailed(false);
     voiceCtrlRef.current?.invalidateContext();
     setLastHeardText('');
     setInterimText('');
@@ -310,6 +337,47 @@ export const VoiceConversationFlow: React.FC<Props> = ({
         speakPromptAndListen(isHiRef.current ? 'कुल वापसी की रकम फिर से बताइए।' : 'Please tell me the total amount to return again.', 'CLARIFY', true);
       }
     }
+  };
+
+  // Only model proposals reach the existing deterministic review/finance pipeline.
+  // No model output can approve, confirm, or sign an agreement.
+  const runSemantic = async () => {
+    if(semanticRequestRef.current)return;
+    const abort=new AbortController();
+    semanticRequestRef.current=abort;
+    voiceCtrlRef.current?.invalidateContext();
+    setSemanticBusy(true);
+    setSemanticFailed(false);
+    setErrorMsg(null);
+    const currentLang=langTagRef.current;
+    const turns=semanticTurnsRef.current.slice();
+    const timer=setTimeout(()=>abort.abort(),115000);
+    try {
+      const next=await extractSemantic(turns,currentLang==='hi-IN'?'hi':'en',abort.signal);
+      if(abort.signal.aborted||semanticRequestRef.current!==abort||langTagRef.current!==currentLang)return;
+      understandingRef.current=next;
+      setUnderstanding(next);
+      advanceAfterUnderstanding(next);
+    }catch {
+      if(semanticRequestRef.current!==abort)return;
+      setSemanticFailed(true);
+      const msg=isHiRef.current?'बातचीत सुरक्षित है। समझने वाला मॉडल अभी उपलब्ध नहीं है। फिर कोशिश करें।':'Your discussion is still here. The interpreter is not ready or could not understand it. Try again.';
+      setSpokenNotice(msg);
+      setErrorMsg(msg);
+      voiceCtrlRef.current?.speak(msg,langTagRef.current,speedRef.current);
+    }finally {
+      clearTimeout(timer);
+      if(semanticRequestRef.current===abort){semanticRequestRef.current=null;setSemanticBusy(false);}
+    }
+  };
+  const appendSemanticTurn=(text:string,question?:string)=>{
+    const turns=semanticTurnsRef.current;
+    if(turns.length>=150||turns.reduce((n,t)=>n+t.text.length+(t.question?.length||0),0)+text.length+(question?.length||0)>24000){
+      setErrorMsg(isHiRef.current?'बातचीत बहुत लंबी है। नया वचन शुरू करें।':'This discussion is too long. Start a new agreement without saving this one.');
+      setSemanticFailed(true);
+      return false;
+    }
+    turns.push({text,...(question?{question}:{})});return true;
   };
 
   const handleSeal = (
@@ -413,6 +481,10 @@ export const VoiceConversationFlow: React.FC<Props> = ({
     if (curStage === 'LISTEN' || curStage === 'CLARIFY' || curStage === 'REVIEW') inputsRef.current[via] = true;
 
     if (curStage === 'LISTEN') {
+      if(useSemantic()){
+        appendSemanticTurn(text);
+        return;
+      }
       const nextU = processConversationSegment(understandingRef.current, text);
       understandingRef.current = nextU;
       setUnderstanding(nextU);
@@ -423,6 +495,11 @@ export const VoiceConversationFlow: React.FC<Props> = ({
     }
 
     if (curStage === 'CLARIFY') {
+      if(useSemantic()){
+        if(semanticRequestRef.current)return;
+        if(appendSemanticTurn(text,semanticQuestionRef.current))void runSemantic();
+        return;
+      }
       const q = getNextClarificationQuestion(
         understandingRef.current,
         isHiRef.current ? 'hi' : 'en'
@@ -435,6 +512,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
     }
 
     if (curStage === 'REVIEW') {
+      if(semanticRequestRef.current||semanticFailed)return;
       const consent = interpretConsent(text);
       if (consent.intent === 'yes') {
         setStage('HANDOFF_BORROWER');
@@ -442,6 +520,10 @@ export const VoiceConversationFlow: React.FC<Props> = ({
           ? `अब फ़ोन ${understandingRef.current.parties.borrowerName} को दें।`
           : `Please pass the phone to ${understandingRef.current.parties.borrowerName}.`;
         speakPromptAndListen(msg, 'HANDOFF_BORROWER', false);
+        return;
+      }
+      if(useSemantic()){
+        if(appendSemanticTurn(text,semanticQuestionRef.current))void runSemantic();
         return;
       }
       const nextU = processConversationSegment(understandingRef.current, text);
@@ -569,8 +651,8 @@ export const VoiceConversationFlow: React.FC<Props> = ({
     setIsPaused(false);
     setStage('LISTEN');
     const prompt = isHi
-      ? 'अब स्वाभाविक रूप से बात करें — कौन किसको कितने पैसे, किस ब्याज और कितने महीनों के लिए दे रहा है।'
-      : 'Go ahead and talk naturally about who is lending, how much, the interest, and when it will be returned.';
+      ? 'फ़ोन बीच में रखें और जैसे हमेशा बात करते हैं वैसे बात करें। बात पूरी होने पर नीचे दबाएँ।'
+      : 'Put the phone between you. Talk as you normally do. Tap Done talking when you finish.';
     speakPromptAndListen(prompt, 'LISTEN', true, true);
   };
 
@@ -586,6 +668,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
   };
 
   const handleCentralOrbTap = () => {
+    if (semanticBusy) return;
     if (stage === 'START') {
       if (unavailableReason) {
         setUnavailableReason(null);
@@ -640,7 +723,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
 
   const handleFallbackSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!fallbackInput.trim()) return;
+    if (!fallbackInput.trim() || semanticBusy) return;
     voiceCtrlRef.current?.invalidateContext();
     const txt = fallbackInput.trim();
     setFallbackInput('');
@@ -681,6 +764,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
   }
 
   const orbStatusLabel = (() => {
+    if (semanticBusy) return isHi ? 'बात समझ रहा है...' : 'Understanding your discussion…';
     if (orbState === 'listening') return isHi ? 'सुन रहा है...' : 'Listening...';
     if (orbState === 'speaking') return isHi ? 'बोल रहा है...' : 'Speaking...';
     if (orbState === 'thinking') return isHi ? 'समझ रहा है...' : 'Understanding...';
@@ -738,7 +822,28 @@ export const VoiceConversationFlow: React.FC<Props> = ({
           <span className="vachan-orb-status">{orbStatusLabel}</span>
         </div>
 
-        <h2 className="vachan-central-prompt">{spokenNotice}</h2>
+        <h2 className="vachan-central-prompt">{semanticBusy ? (isHi?'आपकी पूरी बातचीत समझ रहा है…':'Understanding your discussion…') : spokenNotice}</h2>
+        {stage === 'START' && semanticStatus.mode !== 'disabled' && !explicitBasic && (
+          <p className="vachan-subtext" role="status">{semanticStatus.mode === 'remote'
+            ? (isHi?'आपकी लिखित बातचीत कॉन्फ़िगर की गई AI सेवा को भेजी जाएगी।':'Your transcribed discussion will be sent to the configured AI service.')
+            : (isHi?'बातचीत को इस सर्वर पर स्थानीय AI समझता है।':'A local AI on this server interprets your discussion.')}
+            {!semanticStatus.ready && (isHi?' पहली बार मॉडल तैयार हो रहा हो सकता है।':' The model may still be preparing on first use.')}
+          </p>
+        )}
+        {semanticFailed && !semanticBusy && (
+          <div className="vachan-step-actions">
+            <button type="button" className="vachan-primary-btn" onClick={()=>void runSemantic()}>{isHi?'फिर कोशिश करें':'Try again'}</button>
+            <button type="button" className="vachan-secondary-btn" onClick={()=>{
+              setSemanticFailed(false);setErrorMsg(null);setStage('LISTEN');
+              speakPromptAndListen(isHi?'बात जारी रखें।':'Keep talking.','LISTEN',true,true);
+            }}>{isHi?'बात जारी रखें':'Keep talking'}</button>
+          </div>
+        )}
+        {semanticBusy && <button type="button" className="vachan-secondary-btn" onClick={()=>{
+          semanticRequestRef.current?.abort();semanticRequestRef.current=null;
+          setSemanticBusy(false);setSemanticFailed(false);setStage('LISTEN');
+          speakPromptAndListen(isHi?'बात जारी रखें।':'Keep talking.','LISTEN',true,true);
+        }}>{isHi?'बात जारी रखें':'Keep talking'}</button>}
 
         {lastHeardText && stage !== 'START' && (
           <p className="vachan-subtext" aria-live="polite">
@@ -817,14 +922,15 @@ export const VoiceConversationFlow: React.FC<Props> = ({
           </div>
         )}
 
-        {stage === 'LISTEN' && (
+        {stage === 'LISTEN' && !semanticBusy && !semanticFailed && (
           <div className="vachan-secondary-row">
             <button
               type="button"
               className="vachan-primary-btn"
               onClick={() => {
                 voiceCtrlRef.current?.invalidateContext();
-                advanceAfterUnderstanding(understanding);
+                if(useSemantic())void runSemantic();
+                else advanceAfterUnderstanding(understandingRef.current);
               }}
             >
               {isHi ? 'बात पूरी हुई →' : 'Done talking →'}
@@ -864,7 +970,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
           </div>
         )}
 
-        {stage === 'REVIEW' && computedSummary && (
+        {stage === 'REVIEW' && computedSummary && !semanticBusy && !semanticFailed && (
           <div className="vachan-step-actions">
             <p className="vachan-total-highlight">
               {formatINR(computedSummary.fin.totalPaise)}
@@ -1011,6 +1117,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
         <button
           type="button"
           className="vachan-link-btn"
+          disabled={semanticBusy}
           onClick={() => speakPromptAndListen(spokenNotice, stage, ['LISTEN', 'CLARIFY', 'REVIEW', 'COMPREHENSION', 'CONFIRM_BORROWER', 'CONFIRM_LENDER'].includes(stage), stage === 'LISTEN')}
         >
           {isHi ? 'फिर सुनें' : 'Repeat'}
@@ -1022,7 +1129,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
         >
           {readingSpeed === 'slow' ? (isHi ? 'धीमी गति' : 'Slow') : isHi ? 'सामान्य गति' : 'Normal'}
         </button>
-        {stage !== 'START' && (
+        {stage !== 'START' && !semanticBusy && (
           <button
             type="button"
             className="vachan-link-btn"
@@ -1035,6 +1142,8 @@ export const VoiceConversationFlow: React.FC<Props> = ({
           type="button"
           className="vachan-link-btn danger"
           onClick={() => {
+            semanticRequestRef.current?.abort();semanticRequestRef.current=null;
+            semanticTurnsRef.current=[];
             voiceCtrlRef.current?.invalidateContext();
             onExitToHome();
           }}
@@ -1043,7 +1152,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
         </button>
       </div>
 
-      {showTypedFallback && stage !== 'START' && (
+      {showTypedFallback && stage !== 'START' && !semanticBusy && (
         <form onSubmit={handleFallbackSubmit} className="vachan-form vachan-fallback-drawer">
           <input
             type="text"

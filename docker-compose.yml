@@ -6,6 +6,8 @@ services:
     container_name: vachan-app
     ports:
       - "3000:3000"
+    depends_on:
+      - semantic
     restart: unless-stopped
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/healthz || exit 1"]
@@ -13,3 +15,32 @@ services:
       timeout: 3s
       retries: 3
       start_period: 3s
+  semantic:
+    build: ./server
+    environment:
+      VACHAN_AI_PROVIDER: ${VACHAN_AI_PROVIDER:-ollama}
+      VACHAN_AI_BASE_URL: ${VACHAN_AI_BASE_URL:-http://model:11434}
+      VACHAN_AI_MODEL: ${VACHAN_AI_MODEL:-qwen3:4b-instruct}
+      VACHAN_AI_API_KEY: ${VACHAN_AI_API_KEY:-}
+    restart: unless-stopped
+  model:
+    image: ollama/ollama:0.11.10
+    environment:
+      OLLAMA_NUM_PARALLEL: "1"
+      OLLAMA_MAX_LOADED_MODELS: "1"
+    volumes:
+      - vachan-models:/root/.ollama
+    restart: unless-stopped
+  model-init:
+    image: ollama/ollama:0.11.10
+    entrypoint: ["/bin/sh","/init-model.sh"]
+    volumes:
+      - ./server/init-model.sh:/init-model.sh:ro
+    environment:
+      VACHAN_AI_PROVIDER: ${VACHAN_AI_PROVIDER:-ollama}
+      VACHAN_AI_MODEL: ${VACHAN_AI_MODEL:-qwen3:4b-instruct}
+    depends_on:
+      - model
+    restart: "no"
+volumes:
+  vachan-models:
