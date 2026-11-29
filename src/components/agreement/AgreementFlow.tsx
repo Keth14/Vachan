@@ -47,6 +47,20 @@ interface Props {
   onVerifyPackage: (pkg: ExportPackage) => void;
 }
 
+function isVoiceContextMatching(
+  a: VoiceContextBinding,
+  b: VoiceContextBinding
+): boolean {
+  return (
+    a.sessionId === b.sessionId &&
+    a.role === b.role &&
+    a.step === b.step &&
+    a.clarifyField === b.clarifyField &&
+    a.reviewRevision === b.reviewRevision &&
+    a.language === b.language
+  );
+}
+
 export const AgreementFlow: React.FC<Props> = ({
   language,
   initialDraft,
@@ -106,13 +120,30 @@ export const AgreementFlow: React.FC<Props> = ({
   // Voice controller state
   const [orbState, setOrbState] = useState<VoiceOrbState>('idle');
   const [voiceError, setVoiceError] = useState<string | null>(null);
+  const [comprehensionVoiceError, setComprehensionVoiceError] = useState<string | null>(null);
   const [interimTranscript, setInterimTranscript] = useState('');
   const [finalTranscript, setFinalTranscript] = useState<string | null>(null);
+  const [finalTranscriptContext, setFinalTranscriptContext] = useState<VoiceContextBinding | null>(null);
   const [readingSpeed, setReadingSpeed] = useState<ReadingSpeed>('normal');
   const [fallbackBanner, setFallbackBanner] = useState<VoiceUnavailableReason | null>(null);
   const [missingVoiceBanner, setMissingVoiceBanner] = useState<boolean>(false);
 
   const voiceCtrlRef = useRef<VoiceController | null>(null);
+  const currentVoiceContext: VoiceContextBinding = {
+    sessionId: sessionIdRef.current,
+    step: state.step,
+    clarifyField: state.clarifyField,
+    reviewRevision: state.reviewRevision,
+    role:
+      state.step === 'CONFIRM_BORROWER' || state.step === 'COMPREHENSION'
+        ? 'borrower'
+        : state.step === 'CONFIRM_LENDER'
+          ? 'lender'
+          : undefined,
+    language: state.language,
+  };
+  const currentVoiceContextRef = useRef<VoiceContextBinding>(currentVoiceContext);
+  currentVoiceContextRef.current = currentVoiceContext;
 
   useEffect(() => {
     const ctrl = new VoiceController({
@@ -122,9 +153,14 @@ export const AgreementFlow: React.FC<Props> = ({
           setVoiceError(err ?? null);
         },
         onInterimTranscript: (t) => setInterimTranscript(t),
-        onFinalTranscript: (text) => {
+        onFinalTranscript: (text, context) => {
+          if (!isVoiceContextMatching(context, currentVoiceContextRef.current)) {
+            return;
+          }
           setInterimTranscript('');
+          setComprehensionVoiceError(null);
           setFinalTranscript(text);
+          setFinalTranscriptContext(context);
         },
         onFallbackToTyped: (reason) => {
           setFallbackBanner(reason);
@@ -151,21 +187,9 @@ export const AgreementFlow: React.FC<Props> = ({
     voiceCtrlRef.current?.invalidateContext();
     setInterimTranscript('');
     setFinalTranscript(null);
+    setFinalTranscriptContext(null);
+    setComprehensionVoiceError(null);
   }, [state.step, state.clarifyField, state.reviewRevision, state.language]);
-
-  const currentVoiceContext: VoiceContextBinding = {
-    sessionId: sessionIdRef.current,
-    step: state.step,
-    clarifyField: state.clarifyField,
-    reviewRevision: state.reviewRevision,
-    role:
-      state.step === 'CONFIRM_BORROWER' || state.step === 'COMPREHENSION'
-        ? 'borrower'
-        : state.step === 'CONFIRM_LENDER'
-          ? 'lender'
-          : undefined,
-    language: state.language,
-  };
 
   const buildCurrentPromptForSpeech = (): string => {
     const snap = state.reviewSnapshot;
@@ -228,22 +252,23 @@ export const AgreementFlow: React.FC<Props> = ({
   };
 
   const handleAcceptTranscript = (acceptedText: string, provenance: 'voice' | 'typed') => {
-    setFinalTranscript(null);
-    setInterimTranscript('');
-
-    if (state.step === 'COLLECT') {
-      dispatch({ type: 'SUBMIT_COLLECT_UTTERANCE', text: acceptedText, via: provenance });
-      return;
-    }
-
-    if (state.step === 'CLARIFY') {
-      dispatch({ type: 'SUBMIT_CLARIFY_TEXT', text: acceptedText, via: provenance });
+    if (
+      !finalTranscriptContext ||
+      !isVoiceContextMatching(finalTranscriptContext, currentVoiceContextRef.current)
+    ) {
+      setFinalTranscript(null);
+      setFinalTranscriptContext(null);
+      setInterimTranscript('');
       return;
     }
 
     if (state.step === 'COMPREHENSION') {
       const lower = acceptedText.trim().toLowerCase();
       if (lower === 'skip' || lower === 'chhodo' || lower === 'छोड़ो') {
+        setFinalTranscript(null);
+        setFinalTranscriptContext(null);
+        setInterimTranscript('');
+        setComprehensionVoiceError(null);
         dispatch({ type: 'SKIP_COMPREHENSION', revision: state.reviewRevision });
         return;
       }
@@ -255,12 +280,38 @@ export const AgreementFlow: React.FC<Props> = ({
         }
       }
       if (paise !== null) {
+        setFinalTranscript(null);
+        setFinalTranscriptContext(null);
+        setInterimTranscript('');
+        setComprehensionVoiceError(null);
         dispatch({
           type: 'SUBMIT_COMPREHENSION',
           answerPaise: paise,
           revision: state.reviewRevision,
         });
+      } else {
+        // A4: Do NOT silently clear unrecognized comprehension transcripts
+        setComprehensionVoiceError(
+          isHi
+            ? 'सुनी गई रकम समझ नहीं आई। कृपया ऊपर सुधारें (Fix) या नीचे टाइप करें।'
+            : 'Could not interpret that amount as rupees. Please edit it above or type your answer below.'
+        );
       }
+      return;
+    }
+
+    setFinalTranscript(null);
+    setFinalTranscriptContext(null);
+    setInterimTranscript('');
+    setComprehensionVoiceError(null);
+
+    if (state.step === 'COLLECT') {
+      dispatch({ type: 'SUBMIT_COLLECT_UTTERANCE', text: acceptedText, via: provenance });
+      return;
+    }
+
+    if (state.step === 'CLARIFY') {
+      dispatch({ type: 'SUBMIT_CLARIFY_TEXT', text: acceptedText, via: provenance });
       return;
     }
 
@@ -418,9 +469,16 @@ export const AgreementFlow: React.FC<Props> = ({
               onAccept={handleAcceptTranscript}
               onDiscard={() => {
                 setFinalTranscript(null);
+                setFinalTranscriptContext(null);
                 setInterimTranscript('');
+                setComprehensionVoiceError(null);
               }}
             />
+          )}
+          {comprehensionVoiceError && (
+            <p className="vachan-field-error" role="alert">
+              {comprehensionVoiceError}
+            </p>
           )}
         </div>
       )}

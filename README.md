@@ -84,46 +84,27 @@ Vachan adheres to a strictly audited, minimal dependency allowlist with zero bac
 | Cryptographic signing & verification | Bundled `@noble/*` libraries | Fully offline, works on plain HTTP |
 | Agreement ID (UUID v4) generation | `crypto.getRandomValues()` | Fully offline, works on plain HTTP |
 | Typed interaction | Local React application | Fully offline |
-| Draft recovery *(planned)* | Browser `localStorage` | Fully offline |
-| Speech recognition *(planned)* | Browser Speech Recognition API | Requires Chromium browser, vendor speech service may require network |
-| Speech synthesis *(planned)* | Browser Speech Synthesis API | Depends on voices installed on device |
+| Draft recovery | Browser `localStorage` (`vachan.draft.v1`) | Fully offline, stored **unencrypted** (24h TTL) |
+| Speech recognition | Browser Speech Recognition API | Requires Chromium + HTTPS or `localhost`; browser vendor speech service may require network |
+| Speech synthesis | Browser Speech Synthesis API | Depends on voices installed on device |
 
-*Offline qualification:* Once loaded, all financial calculations, canonicalization, digital signing, and independent verification operate completely offline with no network connectivity. Natural voice recognition, when enabled in later passes, relies on the browser's native Web Speech API which may connect to browser vendor services.
+*Offline qualification:* Once loaded, all financial calculations, canonicalization, digital signing, typed input, simulated demo mode (`?demo=1`), and independent verification operate completely offline with zero network connectivity or API cost. Natural voice recognition relies on the browser's native Web Speech API, which may connect to browser vendor speech services (requiring network access and subject to vendor availability).
 
 ---
 
-## 4. Implementation Status (Passes 1–3 Implemented vs Planned)
+## 4. Architecture & How to Use Vachan
 
-### Completed in Pass 1 (Trust & Finance Foundation)
+### Core Modules (`src/engines/`)
+- **`finance/`**: Exact 50-digit `decimal.js` arithmetic in integer paise, overflow guard (`E_OVERFLOW`), comparison figures (`Comparison, not agreed`).
+- **`language/`**: Deterministic English, Devanagari Hindi, and Romanized Hindi/Hinglish parser (no LLM, no network).
+- **`conversation/`**: 16-state pure reducer, revision-guarded confirmation resets, isolated ECDSA P-256 sealing, and `inputMode` provenance (tracked across financial terms and confirmations).
+- **`trust/`**: Strict canonical JSON, SHA-256, ECDSA P-256 (`{ lowS: true }`), and 9-step zero-throw `verifyPackage()`.
+- **`draft/` & `voice/` & `demo/`**: Zod-validated `localStorage` draft recovery (`resumeTarget`), Web Speech controller with typed fallback, and `?demo=1` simulated walkthrough.
 
-- [x] **Repository Scaffold:** React 18, TypeScript strict mode, Vite, Vitest.
-- [x] **Deterministic Finance Engine:** Exact half-up rounding to nearest paise, 50-digit precision with `decimal.js`, overflow protection throwing `FinanceOverflowError` (`E_OVERFLOW`), comparison metrics, all 17 test vectors from SPEC 7.3 passing.
-- [x] **Strict Canonical JSON & SHA-256:** RFC 8785 subset rejecting floats, NaN, negative zero, unescaped/control characters, decomposed Unicode (NFD), and non-plain objects. Known-answer SHA-256 vector verified.
-- [x] **Record & Export Schemas:** Strict Zod schemas enforcing canonical strings, boundaries, and envelope integrity.
-- [x] **Cryptographic Trust Foundation:** Fresh ECDSA P-256 session keypairs, SHA-256 single-pass digest, low-S signature enforcement, `termsHash`, `recordHash`, agreement fingerprint, and signer key ID. Verified against independently generated golden fixtures.
-- [x] **9-Step Independent Verification Contract:** Zero-throw `verifyPackage(input: string | Uint8Array)` implementing strict structural and semantic checks in exact sequence.
-- [x] **UUID v4 Generator & Hostile-Environment Compatibility:** Pure `crypto.getRandomValues()` implementation functioning in plain-HTTP contexts where `crypto.subtle` and `crypto.randomUUID` are undefined.
-- [x] **Shell Home Screen & Design Tokens:** Human, calm, grounded aesthetic in ivory (`#F7F4EC`) and forest green (`#254B3B`), accessible touch targets (≥44px), mobile-responsive down to 360px without horizontal scroll, bilingual English/Hindi toggle.
-- [x] **Bundled OFL Typography:** Bundled `Noto Sans` and `Noto Sans Devanagari` WOFF2 fonts with license files. Zero external CDN requests.
-- [x] **Docker Architecture:** Multi-stage `Dockerfile`, non-root Nginx (`nginxinc/nginx-unprivileged:1.27.2-alpine`) serving port 3000, SPA fallback, strict CSP and security headers, and `docker-compose.yml`.
-
-### Completed in Pass 2 (Deterministic Language Engine)
-
-- [x] **Input Normalization & Lexicons:** NFC normalization, Devanagari digit conversion (`०–९`), Indian/international digit grouping validation, complete 0–100 English, Devanagari, and Romanized Hindi number lexicons (`dedh`, `dhai`, `sawa`, `sadhe`, `sau`, `hazaar`, `lakh`, `crore`).
-- [x] **Semantic Term Extraction & Safety Guards:** Exact `Decimal.js` number grammar, span-separated rate/saikda/duration/money extraction, missing rate period detection, unsupported unit refusal (`days`, `weeks`, calendar dates, unsupported rate intervals), and shared Unicode-aware negation safeguard (`NEGATED_VALUE`).
-- [x] **Strict Consent & Contradictions:** Whole-utterance yes/no/unclear classifier and explicit contradiction detection against existing terms.
-
-### Completed in Pass 3 (Typed Agreement Flow, Signing, Export & Verification UI)
-
-- [x] **Pure Conversation Reducer (`src/engines/conversation/`):** All 16 frozen SPEC states with revision-guarded transitions, reset invariants (clearing comprehension and both confirmations on any term/party/disbursement edit), and isolated pre-seal verification/signing.
-- [x] **Complete Typed Agreement Flow:** Dual consent taps, normalized self-declared party names, free-form collection, ordered step-by-step clarification with structured fallbacks, disbursement status before Review, Review & Reality Check (`Comparison, not agreed`), borrower & lender handoffs, borrower comprehension check (with honest outcome wording), separate confirmations, and sealing.
-- [x] **Export, Independent Verification & Tamper Demo:** Blob JSON download (`vachan-<id>.json`), fresh-session file-byte verification (`verifyPackage`), and real in-memory tamper demonstration (`E_HASH_MISMATCH`).
-
-### Planned for Subsequent Passes
-
-- **Pass 4:** Speech recognition (push-to-talk orb) & synthesis wrappers, typed fallback flow, unencrypted `localStorage` draft recovery (`resumeTarget`), simulated demo mode (`?demo=1`).
-- **Pass 5:** Dark theme, accessibility refinements, real Android device validation.
-- **Pass 6:** Adversarial testing, end-to-end suite, final presentation materials.
+### Example Agreement & Verification Walkthrough
+1. **Try the Demo:** Open `http://localhost:3000/?demo=1` (or click **2. Experience Vachan**) to run a customizable walkthrough (default: `₹17,850` at `1.75%` monthly simple interest for `7 months` → `₹20,036.63` total) driven by the real parser, finance, and signing engines.
+2. **Download & Verify:** On the sealed screen, click **Download signed record** (`vachan-<id>.json`), then open **3. Verify an agreement** in a fresh tab/session and import the file to verify `Integrity verified.`
+3. **Test Tampering:** On the sealed or verify screen, click **Try tampering**, change any amount (e.g. `25000`), and click **Verify again** to observe `Tampering detected: E_HASH_MISMATCH`.
 
 ---
 

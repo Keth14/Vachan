@@ -401,6 +401,8 @@ export function conversationReducer(
     }
 
     case 'START_RECOVERY_CONSENT': {
+      const lenderRes = normalizeAndValidateName(action.parties.lenderName);
+      const borrowerRes = normalizeAndValidateName(action.parties.borrowerName);
       return {
         ...createInitialState(action.language, 'live'),
         step: 'CONSENT',
@@ -410,7 +412,10 @@ export function conversationReducer(
           typed: action.inputMode === 'typed' || action.inputMode === 'mixed',
           voice: action.inputMode === 'voice' || action.inputMode === 'mixed',
         },
-        parties: action.parties,
+        parties: {
+          lenderName: lenderRes.valid ? lenderRes.normalized : '',
+          borrowerName: borrowerRes.valid ? borrowerRes.normalized : '',
+        },
         acceptedTerms: action.acceptedTerms,
         disbursementStatus: action.disbursementStatus,
       };
@@ -904,9 +909,11 @@ export function conversationReducer(
       }
 
       // Reset invariants (SPEC 9.4): invalidate comprehension & BOTH confirmations, bump revision
+      const prov = recordInputProvenance(state.usedInputs, 'typed');
       const newRevision = state.reviewRevision + 1;
       const baseReset: AgreementState = {
         ...state,
+        ...prov,
         parties: nextParties,
         acceptedTerms: nextTerms,
         disbursementStatus: nextDisbursement,

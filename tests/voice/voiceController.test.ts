@@ -282,4 +282,71 @@ describe('VoiceController & Capabilities (SPEC 10, Pass 4 §3–6 & §16)', () =
     env2.ctrl.invalidateContext();
     expect(env2.ctrl.getState()).toBe('idle');
   });
+
+  it('A1: prevents duplicate speech synthesis across voiceschanged and fallback timer orderings', () => {
+    // Case 1: voiceschanged fires BEFORE 300ms fallback timer -> speaks only ONCE
+    let currentVoices: any[] = [];
+    const listeners = new Map<string, Set<() => void>>();
+    const spoken1: any[] = [];
+    const win1 = {
+      isSecureContext: true,
+      location: { protocol: 'https:', hostname: 'example.com' },
+      SpeechRecognition: class { start() {} abort() {} },
+      speechSynthesis: {
+        getVoices: () => currentVoices,
+        addEventListener: (ev: string, fn: () => void) => {
+          if (!listeners.has(ev)) listeners.set(ev, new Set());
+          listeners.get(ev)!.add(fn);
+        },
+        removeEventListener: (ev: string, fn: () => void) => {
+          listeners.get(ev)?.delete(fn);
+        },
+        speak: (u: any) => spoken1.push(u),
+        cancel: () => {},
+      },
+      SpeechSynthesisUtterance: class {
+        lang = '';
+        voice: any = null;
+        rate = 1;
+        onend: any = null;
+        onerror: any = null;
+        constructor(public text: string) {}
+      },
+    };
+    const ctrl1 = new VoiceController({
+      win: win1,
+      callbacks: {
+        onStateChange: () => {},
+        onInterimTranscript: () => {},
+        onFinalTranscript: () => {},
+        onFallbackToTyped: () => {},
+        onMissingVoiceOnce: () => {},
+      },
+    });
+    ctrl1.speak('Hello once', 'en-IN');
+    expect(spoken1).toHaveLength(0);
+    currentVoices = [{ lang: 'en-IN', name: 'Indian English' }];
+    for (const fn of [...(listeners.get('voiceschanged') ?? [])]) fn();
+    expect(spoken1).toHaveLength(1);
+    vi.advanceTimersByTime(500);
+    expect(spoken1).toHaveLength(1); // Fallback timer must NOT fire a second time
+
+    // Case 2: voiceschanged never fires -> fallback timer speaks ONCE
+    currentVoices = [];
+    spoken1.length = 0;
+    ctrl1.speak('Fallback once', 'en-IN');
+    currentVoices = [{ lang: 'en-IN', name: 'Indian English' }];
+    vi.advanceTimersByTime(301);
+    expect(spoken1).toHaveLength(1);
+
+    // Case 3: Cancelled/stale speak before voiceschanged never speaks
+    currentVoices = [];
+    spoken1.length = 0;
+    ctrl1.speak('Stale prompt', 'en-IN');
+    ctrl1.invalidateContext();
+    currentVoices = [{ lang: 'en-IN', name: 'Indian English' }];
+    for (const fn of [...(listeners.get('voiceschanged') ?? [])]) fn();
+    vi.advanceTimersByTime(500);
+    expect(spoken1).toHaveLength(0);
+  });
 });

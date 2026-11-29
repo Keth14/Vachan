@@ -79,8 +79,8 @@ export const DraftSchema = z
     mode: z.literal('live'),
     parties: z
       .object({
-        lenderName: z.string(),
-        borrowerName: z.string(),
+        lenderName: z.string().max(200),
+        borrowerName: z.string().max(200),
       })
       .strict(),
     acceptedTerms: DraftTermsSchema,
@@ -214,7 +214,15 @@ export function loadValidDraft(
       return null;
     }
 
-    return draft;
+    const lenderRes = normalizeAndValidateName(draft.parties.lenderName);
+    const borrowerRes = normalizeAndValidateName(draft.parties.borrowerName);
+    return {
+      ...draft,
+      parties: {
+        lenderName: lenderRes.valid ? lenderRes.normalized : '',
+        borrowerName: borrowerRes.valid ? borrowerRes.normalized : '',
+      },
+    };
   } catch {
     clearDraft();
     return null;

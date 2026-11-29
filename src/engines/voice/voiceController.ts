@@ -51,6 +51,7 @@ export class VoiceController {
   private activeRecognition: any = null;
   private recognitionTimer: ReturnType<typeof setTimeout> | null = null;
   private synthesisTimer: ReturnType<typeof setTimeout> | null = null;
+  private pendingVoicesCleanup: (() => void) | null = null;
   private recognitionTimeoutMs: number;
   private synthesisTimeoutMs: number;
   private missingVoiceNotified = new Set<string>();
@@ -112,6 +113,10 @@ export class VoiceController {
   }
 
   private cancelSynthesisOnly(): void {
+    if (this.pendingVoicesCleanup) {
+      this.pendingVoicesCleanup();
+      this.pendingVoicesCleanup = null;
+    }
     if (this.synthesisTimer) {
       clearTimeout(this.synthesisTimer);
       this.synthesisTimer = null;
@@ -360,8 +365,19 @@ export class VoiceController {
       return;
     }
 
+    let attempted = false;
     const attemptSpeak = () => {
-      if (this.disposed || myToken !== this.generationToken) return;
+      if (attempted || this.disposed || myToken !== this.generationToken) return;
+      attempted = true;
+      if (this.pendingVoicesCleanup) {
+        this.pendingVoicesCleanup();
+        this.pendingVoicesCleanup = null;
+      }
+      if (this.synthesisTimer) {
+        clearTimeout(this.synthesisTimer);
+        this.synthesisTimer = null;
+      }
+
       const voices: SpeechSynthesisVoice[] = synth.getVoices?.() ?? [];
       const matched = findMatchingVoice(voices, lang);
 
@@ -405,15 +421,25 @@ export class VoiceController {
 
     const initialVoices: SpeechSynthesisVoice[] = synth.getVoices?.() ?? [];
     if (initialVoices.length === 0 && typeof synth.addEventListener === 'function') {
-      // Handle asynchronous voiceschanged loading
+      // Handle asynchronous voiceschanged loading with single-execution guard
       const onVoices = () => {
+        if (this.synthesisTimer) {
+          clearTimeout(this.synthesisTimer);
+          this.synthesisTimer = null;
+        }
         synth.removeEventListener?.('voiceschanged', onVoices);
+        this.pendingVoicesCleanup = null;
         attemptSpeak();
+      };
+      this.pendingVoicesCleanup = () => {
+        synth.removeEventListener?.('voiceschanged', onVoices);
       };
       synth.addEventListener('voiceschanged', onVoices);
       // Bounded fallback if voiceschanged never fires
       this.synthesisTimer = setTimeout(() => {
+        this.synthesisTimer = null;
         synth.removeEventListener?.('voiceschanged', onVoices);
+        this.pendingVoicesCleanup = null;
         attemptSpeak();
       }, 300);
     } else {

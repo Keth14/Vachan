@@ -217,4 +217,40 @@ describe('Draft Persistence & Recovery (SPEC 12, Pass 4 §11–12 & §16)', () =
     const loaded = loadValidDraft(2000);
     expect(loaded?.parties.lenderName).toBe('Test Lender');
   });
+
+  it('A2: normalizes recovered draft names and routes invalid/overlong names to PARTIES or discards them', () => {
+    const base = buildDraftFromState(makeLiveReviewState(), 1000)!;
+    const dirtyDraft = {
+      ...base,
+      parties: {
+        lenderName: '  Ravi   Kumar\u0007 ',
+        borrowerName: 'Sita\u0000',
+      },
+    };
+    window.localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(dirtyDraft));
+
+    const loaded = loadValidDraft(2000);
+    expect(loaded).not.toBeNull();
+    expect(loaded?.parties.lenderName).toBe('Ravi Kumar');
+    expect(loaded?.parties.borrowerName).toBe('Sita');
+    expect(resumeTarget(loaded!)).toEqual({ step: 'REVIEW' });
+
+    // Empty-after-control-char-strip routes to PARTIES
+    const emptyAfterStrip = {
+      ...base,
+      parties: { lenderName: '\u0000\u0007', borrowerName: 'Sita' },
+    };
+    window.localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(emptyAfterStrip));
+    const loadedEmpty = loadValidDraft(2000)!;
+    expect(loadedEmpty.parties.lenderName).toBe('');
+    expect(resumeTarget(loadedEmpty)).toEqual({ step: 'PARTIES' });
+
+    // Raw name > 200 chars is rejected by DraftSchema and discarded
+    const overlongRaw = {
+      ...base,
+      parties: { lenderName: 'a'.repeat(205), borrowerName: 'Sita' },
+    };
+    window.localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(overlongRaw));
+    expect(loadValidDraft(2000)).toBeNull();
+  });
 });

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, act } from '@testing-library/react';
 import { VoiceOrb } from '../../src/components/voice/VoiceOrb';
 import { TranscriptReview } from '../../src/components/voice/TranscriptReview';
 import { HomeScreen } from '../../src/components/HomeScreen';
@@ -236,5 +236,70 @@ describe('ErrorBoundary safe recovery (Pass 5 A3)', () => {
     expect(screen.getByText('Recovered UI')).toBeDefined();
 
     spy.mockRestore();
+  });
+});
+
+describe('Pass 6 A4 & A5 voice comprehension & stale context hardening', () => {
+  it('A4 & A5: retains unrecognized comprehension transcript with error and rejects stale voice transcripts', async () => {
+    const instances: any[] = [];
+    class MockRec {
+      lang = '';
+      continuous = false;
+      interimResults = false;
+      maxAlternatives = 1;
+      onresult: any = null;
+      onerror: any = null;
+      onend: any = null;
+      constructor() {
+        instances.push(this);
+      }
+      start() {}
+      stop() {}
+      abort() {}
+    }
+
+    const origRec = (window as any).SpeechRecognition;
+    (window as any).SpeechRecognition = MockRec;
+    Object.defineProperty(window, 'isSecureContext', { value: true, configurable: true });
+
+    try {
+      const { AgreementFlow } = await import('../../src/components/agreement/AgreementFlow');
+      render(<AgreementFlow language="en" onExitToHome={vi.fn()} onVerifyPackage={vi.fn()} />);
+
+      fireEvent.click(screen.getByText('Borrower agrees to proceed'));
+      fireEvent.click(screen.getByText('Lender agrees to proceed'));
+      fireEvent.click(screen.getByText('Use voice & continue →'));
+
+      const inputs = document.querySelectorAll('.vachan-step-card input');
+      fireEvent.change(inputs[0], { target: { value: 'Ramesh' } });
+      fireEvent.change(inputs[1], { target: { value: 'Suresh' } });
+      fireEvent.click(screen.getByText('Continue →'));
+
+      const textarea = document.querySelector('.vachan-step-card textarea, .vachan-step-card input[type="text"]')!;
+      fireEvent.change(textarea, { target: { value: '10000 rupees 2 percent per month 6 months simple' } });
+      fireEvent.click(document.querySelector('.vachan-step-card .vachan-primary-btn')!);
+
+      fireEvent.click(screen.getByText(/received in full/i));
+      fireEvent.click(document.querySelector('.vachan-step-card .vachan-primary-btn')!);
+      fireEvent.click(screen.getByText(/I am Suresh/i));
+
+      // Now on COMPREHENSION: trigger voice recognition
+      fireEvent.click(screen.getByRole('button', { name: /Tap to speak/i }));
+      expect(instances.length).toBeGreaterThan(0);
+      const rec = instances[instances.length - 1];
+      act(() => {
+        rec.onresult({
+          resultIndex: 0,
+          results: [{ isFinal: true, 0: { transcript: 'some unclear words' } }],
+        });
+      });
+
+      // Accept unrecognized transcript -> must NOT silently clear, must show error
+      fireEvent.click(screen.getByText('Use this'));
+      expect(screen.getByText(/Could not interpret that amount as rupees/i)).toBeDefined();
+      expect(screen.getByLabelText('What was heard (review or edit):')).toBeDefined();
+    } finally {
+      (window as any).SpeechRecognition = origRec;
+    }
   });
 });
