@@ -10,7 +10,7 @@ Vachan (वचन) is a voice-first application designed for the *India Runs on 
 
 ### Docker (One-Command Startup)
 
-Vachan starts without credentials. An optional same-origin conversation-model gateway runs alongside the app. Install Git and Docker Desktop (or Docker Engine with Compose), then clone and start:
+Vachan starts with local conversation AI and multilingual transcription without credentials. The first startup downloads model weights and images; use a computer with enough RAM and disk space. Install Git and Docker Desktop (or Docker Engine with Compose), then clone and start:
 
 ```bash
 git clone https://github.com/Keth14/Vachan.git
@@ -26,7 +26,7 @@ Open your browser to:
 http://localhost:3000
 ```
 
-*No environment variables or `.env` files are required for basic mode. For genuine model-backed conversation understanding, configure the optional model below. Open Google Chrome for the voice experience; grant microphone permission when asked. Browser speech services may require internet connectivity. Use `docker compose down` to stop the container.*
+*No API keys or `.env` file are required for the default local AI stack. Start Docker Desktop first. Initial downloads include a 2.5 GB language model and speech model weights. Use Chrome at http://localhost:3000, grant microphone permission, and wait until the containers are healthy. Local CPU interpretation can take tens of seconds. Use `docker compose down` to stop the stack without deleting models.*
 
 **Try the application:** choose **Start a conversation** for the primary voice experience, or open `http://localhost:3000/?demo=1` for a simulated conversation. In the voice flow, both participants provide consent, speak naturally, and select **Done talking** when finished. Vachan asks for missing information, reads the proposed agreement, and obtains separate confirmations. Physical microphone recognition and unrestricted conversation understanding are not guaranteed.
 
@@ -36,7 +36,7 @@ Historical development screenshots are archived in [the pre-cleanup Git snapshot
 
 ## Optional conversation AI (recommended for natural discussion)
 
-Basic mode is a limited rule-based fallback; it is not the intended intelligent experience. Configure a multilingual instruction model via a local OpenAI-compatible server (e.g. Ollama) or a hosted provider. Copy `.env.example` to `.env` and set `VACHAN_AI_URL` (full chat-completions endpoint), `VACHAN_AI_MODEL`, and, if required, `VACHAN_AI_KEY`. Restart with `docker compose up --build -d`. The app displays the mode before consent. The API key stays in the gateway process, never in browser assets. For a local model, install it separately and ensure the server is reachable from Docker. No model weights are bundled. Do not expose a paid provider gateway to the public without external access controls; the built-in rate limit is only a basic safeguard.
+Basic mode is a limited rule-based fallback; it is not the intended intelligent experience. Configure a multilingual instruction model via a local OpenAI-compatible server (e.g. Ollama) or a hosted provider. Copy `.env.example` to `.env` and set `VACHAN_AI_URL` (full chat-completions endpoint), `VACHAN_AI_MODEL`, and, if required, `VACHAN_AI_KEY`. Stop the local stack with `docker compose down`, then start with `docker compose -f compose.hosted.yml up --build -d --wait`. Without model configuration this alternate stack deliberately exposes only limited basic mode. The app displays the mode before consent. The API key stays in the gateway process, never in browser assets. For a local model, install it separately and ensure the server is reachable from Docker. No model weights are bundled. Do not expose a paid provider gateway to the public without external access controls; the built-in rate limit is only a basic safeguard.
 
 The model reads the whole discussion and the actual clarification questions, proposing only evidence-backed terms. Financial arithmetic, mandatory review, participant confirmation, signing and verification remain deterministic. The app sends the transcript to the selected provider after disclosure and separate participant consent; the provider's processing/retention policies apply. No transcript is stored by Vachan's gateway. Model outputs are provisional, can be wrong, and must be confirmed.
 
@@ -100,10 +100,10 @@ The basic mode retains a minimal dependency allowlist and no database or CDN dep
 | Typed interaction | Local React application | Fully offline |
 | Draft recovery | Browser `localStorage` (`vachan.draft.v1`) | Fully offline, stored **unencrypted** (24h TTL) |
 | Semantic conversation extraction (optional) | Local or configured hosted chat-completions model | Server/model availability; remote use requires consent and connectivity |
-| Speech recognition | Browser Speech Recognition API | Requires Chromium + HTTPS or `localhost`; browser vendor speech service may require network |
+| Speech recognition | Faster Whisper (local by default); configured transcription provider or browser Speech Recognition fallback | Requires microphone permission and HTTPS or `localhost`; remote services require network |
 | Speech synthesis | Browser Speech Synthesis API | Depends on voices installed on device |
 
-*Offline qualification:* Once loaded, all financial calculations, canonicalization, digital signing, typed input, simulated demo mode (`?demo=1`), and independent verification operate completely offline with zero network connectivity or API cost. Natural voice recognition relies on the browser's native Web Speech API, which may connect to browser vendor speech services (requiring network access and subject to vendor availability).
+*Offline qualification:* Once loaded, all financial calculations, canonicalization, digital signing, typed input, simulated demo mode (`?demo=1`), and independent verification operate completely offline with zero network connectivity or API cost. The default stack transcribes and interprets speech locally after the initial model downloads. Hosted and basic alternatives may use external services or browser speech recognition.
 
 ---
 
@@ -213,6 +213,6 @@ Set `VACHAN_STT_URL`, `VACHAN_STT_MODEL` and (if needed) `VACHAN_STT_KEY` to an 
 
 ## No API key: local AI stack
 
-On a sufficiently capable desktop, run `docker compose -f docker-compose.yml -f compose.local-ai.yml up --build -d --wait`. This optional profile uses Ollama Qwen3-4B-Instruct-2507 (approximately 2.5 GB model download; Apache 2.0 upstream) and multilingual faster-whisper-small via Speaches. First startup downloads model weights and container images; allow several GB of disk space and RAM. CPU inference can be slow: the initial test of the local 4B model took about 42 seconds for a text extraction on the GitHub CPU runner, excluding recording. A fast hosted provider is recommended for interactive demonstrations if available. The model services are reachable only on the private Compose network. Stop with `docker compose -f docker-compose.yml -f compose.local-ai.yml down` (keeps downloaded model volumes). The default Compose command remains keyless basic mode, without model downloads. A configured hosted model may be much faster. Model quality depends on the selected models and recording conditions; confirm every term. This configuration is an optional integration, not a claim that local model accuracy or microphone accessibility has been established on every device.
+On a sufficiently capable desktop, run `docker compose up --build -d --wait`. The default stack uses Ollama Qwen3-4B-Instruct-2507 (approximately 2.5 GB model download; Apache 2.0 upstream) and multilingual faster-whisper-small via Speaches. First startup downloads model weights and container images; allow several GB of disk space and RAM. CPU inference can be slow: the initial test of the local 4B model took about 42 seconds for a text extraction on the GitHub CPU runner, excluding recording. A fast hosted provider is recommended for interactive demonstrations if available. The model services are reachable only on the private Compose network. Stop with `docker compose down` (keeps downloaded model volumes). The alternate `compose.hosted.yml` stack does not download local model weights; it requires explicit provider configuration for AI mode. A configured hosted model may be much faster. Model quality depends on the selected models and recording conditions; confirm every term. This local integration is not a claim that local model accuracy or microphone accessibility has been established on every device.
 
 **Spoken prompts:** When no matching device voice exists, Docker includes an offline eSpeak NG voice for Hindi and English. This robotic fallback runs on the Vachan server, not a paid TTS provider. The normal device voice is preferred when available. Browser playback and physical microphone access remain device-dependent.

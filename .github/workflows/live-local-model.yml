@@ -2,7 +2,7 @@ name: Real local model smoke
 on:
   pull_request:
     branches: ["main"]
-    paths: ["compose.local-ai.yml", "server/**", "src/engines/conversation/semantic.ts"]
+    paths: ["docker-compose.yml", "server/**", "src/engines/conversation/semantic.ts", "src/components/voice/**", "src/engines/voice/**"]
 permissions:
   contents: read
 jobs:
@@ -12,8 +12,8 @@ jobs:
     timeout-minutes: 18
     steps:
       - uses: actions/checkout@v4
-      - run: docker compose -f docker-compose.yml -f compose.local-ai.yml config --quiet
-      - run: docker compose -f docker-compose.yml -f compose.local-ai.yml up --build -d --wait --wait-timeout 600
+      - run: docker compose config --quiet
+      - run: docker compose up --build -d --wait --wait-timeout 600
       - run: sudo apt-get update -qq && sudo apt-get install -y espeak-ng
       - run: espeak-ng -v en-in -s 145 -w /tmp/vachan-test.wav "I borrowed two thousand rupees. I will return it in six months."
       - uses: actions/setup-node@v4
@@ -27,6 +27,6 @@ jobs:
           test $(wc -c < /tmp/vachan-prompt.wav) -gt 44
           test $(head -c 4 /tmp/vachan-prompt.wav) = RIFF
       - if: failure()
-        run: docker compose -f docker-compose.yml -f compose.local-ai.yml logs --tail 50
+        run: docker compose logs --tail 50
       - if: always()
-        run: docker compose -f docker-compose.yml -f compose.local-ai.yml down
+        run: docker compose down

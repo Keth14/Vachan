@@ -198,42 +198,41 @@ export const VoiceConversationFlow: React.FC<Props> = ({
     setIsFirefoxBrowser(Boolean(caps.isFirefox));
 
     if (!caps.canUseRecognition) {
-      const reason = caps.unavailableReason ?? 'unsupported_browser';
-      setUnavailableReason(reason);
-      const msg = caps.isFirefox
-        ? isHi
-          ? 'Firefox में आवाज़ पहचान बंद रहती है। कृपया Google Chrome खोलें या नीचे लिखकर बनाएँ।'
-          : 'Firefox disables speech recognition by default. Please open Vachan in Google Chrome for voice, or switch to typing below.'
-        : isHi
-          ? 'वचन आपकी बातचीत सुनकर लिखित रिकॉर्ड बनाता है। अभी इस ब्राउज़र में माइक्रोफ़ोन उपलब्ध नहीं है।'
-          : 'Voice recognition is not available in this browser or connection. Please use Chrome over HTTPS/localhost, or switch to typing below.';
-      setSpokenNotice(msg);
-      ctrl.speak(msg, langTag, readingSpeed);
+      setUnavailableReason(caps.unavailableReason ?? 'unsupported_browser');
+      setSpokenNotice(caps.isFirefox ? (isHi ? 'Firefox में आवाज़ पहचान बंद रहती है।' : 'Firefox disables speech recognition by default.') : (isHi ? 'माइक्रोफ़ोन की जाँच हो रही है।' : 'Checking microphone availability.'));
     } else {
-      const disclosure = isHi
-        ? 'वचन आपकी बातचीत सुनकर लिखित रिकॉर्ड बनाता है। ब्राउज़र आवाज़ ऑनलाइन संसाधित कर सकता है। वचन ऑडियो नहीं रखता। शुरू करने के लिए दोनों लोग नीचे सहमति दबाएँ।'
-        : 'Vachan listens to your conversation to build a written record. Your browser may process speech online. Vachan does not save audio. Both people, tap agree below to start talking.';
-      setSpokenNotice(disclosure);
-      ctrl.speak(disclosure, langTag, readingSpeed);
+      setSpokenNotice(isHi ? 'तैयार हो रहा है…' : 'Getting ready…');
     }
 
     const statusAbort = new AbortController();
     void getInterpreterStatus(statusAbort.signal).then(({ mode, speech, tts }) => {
-      if (statusAbort.signal.aborted) return;
+      if (statusAbort.signal.aborted || consentStartedRef.current || stageRef.current !== 'START') return;
       if (tts) ctrl.enableServerSpeech();
-      setStatusReady(true);
-      if (mode === 'basic' || consentStartedRef.current || stageRef.current !== 'START') return;
-      const recording = !!speech && ctrl.enableTranscription();
+      const recording = mode !== 'basic' && !!speech && ctrl.enableTranscription();
       setRecordedSpeech(recording);
       if (recording) setUnavailableReason(null);
       modeRef.current = mode;
       setInterpreterMode(mode);
-      const disclosure = isHiRef.current
-        ? (mode === 'remote' ? 'वचन आपकी बातचीत सुनता है। आवाज़ ब्राउज़र द्वारा और बातचीत का लिखा रूप बाहरी एआई सेवा द्वारा संसाधित हो सकता है। वचन इसे सहेजता नहीं है। दोनों लोग सहमति दें।' : 'वचन आपकी बातचीत सुनता है। आवाज़ ब्राउज़र द्वारा संसाधित हो सकती है। लिखा रूप आपके स्थानीय एआई मॉडल को जाता है। वचन इसे सहेजता नहीं है। दोनों लोग सहमति दें।')
-        : (mode === 'remote' ? 'Vachan listens to your discussion. Your browser may process speech online, and the written conversation is sent to an external AI service. Vachan does not save the audio or transcript. Both people, tap agree to begin.' : 'Vachan listens to your discussion. Your browser may process speech online. The written conversation is sent to your local AI model. Vachan does not save the audio or transcript. Both people, tap agree to begin.');
-      const speechDisclosure = recording ? (isHiRef.current ? (speech === 'remote' ? ' आवाज़ बाहरी सेवा को भी भेजी जाएगी।' : ' आवाज़ स्थानीय मॉडल को भेजी जाएगी।') : (speech === 'remote' ? ' Audio is also sent to an external transcription service.' : ' Audio is sent to your local transcription service.')) : '';
-      setSpokenNotice(disclosure + speechDisclosure);
-      ctrl.speak(disclosure + speechDisclosure, langTagRef.current, speedRef.current);
+      const currentCaps=ctrl.getCapabilities();
+      const hi=isHiRef.current;
+      let disclosure:string;
+      if(!currentCaps.canUseRecognition){
+        disclosure=currentCaps.isFirefox
+          ? (hi?'Firefox में आवाज़ पहचान बंद रहती है। कृपया Google Chrome खोलें या नीचे लिखकर बनाएँ।':'Firefox disables speech recognition by default. Please open Vachan in Google Chrome for voice, or switch to typing below.')
+          : (hi?'माइक्रोफ़ोन उपलब्ध नहीं है। अनुमति और कनेक्शन की जाँच करें।':'Voice recognition is not available. Check microphone permission and use HTTPS or localhost.');
+      }else{
+        const externalAudio=!recording || speech==='remote';
+        const externalText=mode==='remote';
+        disclosure=hi?'मैं आपकी बातचीत सुनकर वचन बनाऊँगा।':'I will listen to both of you and make a record.';
+        if(externalAudio) disclosure+=hi?' आवाज़ ऑनलाइन सेवा में जा सकती है।':' Your audio may be processed online.';
+        if(externalText) disclosure+=hi?' बातचीत का लिखा रूप बाहरी एआई सेवा को जाएगा।':' The transcript goes to an external AI service.';
+        if(!externalAudio&&!externalText) disclosure+=hi?' आवाज़ और बातचीत इसी कंप्यूटर पर संसाधित होंगी।':' Your audio and discussion are processed on this computer.';
+        if(mode==='basic') disclosure+=hi?' इस सीमित मोड में कुछ बातें छूट सकती हैं।':' Basic mode may miss parts of the discussion.';
+        disclosure+=hi?' वचन ऑडियो नहीं रखता। दोनों लोग सहमति दें।':' Vachan does not keep the audio. Both people, tap agree to begin.';
+      }
+      setSpokenNotice(disclosure);
+      setStatusReady(true);
+      ctrl.speak(disclosure,langTagRef.current,speedRef.current);
     });
     return () => {
       statusAbort.abort();
@@ -976,6 +975,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
             <button
               type="button"
               className="vachan-primary-btn"
+              disabled={orbState === 'speaking' || orbState === 'thinking'}
               onClick={finishDiscussion}
             >
               {isHi ? 'बात पूरी हुई →' : 'Done talking →'}
@@ -1028,6 +1028,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
             <button
               type="button"
               className="vachan-primary-btn"
+              disabled={orbState === 'thinking'}
               onClick={() => {
                 setStage('HANDOFF_BORROWER');
                 const msg = isHi
@@ -1053,6 +1054,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
           <button
             type="button"
             className="vachan-secondary-btn"
+            disabled={orbState === 'thinking'}
             onClick={() => {
               setComprehensionResult('skipped');
               setStage('CONFIRM_BORROWER');
@@ -1071,6 +1073,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
             <button
               type="button"
               className="vachan-primary-btn"
+              disabled={orbState === 'thinking'}
               onClick={() => {
                 setBorrowerConfAt(new Date().toISOString());
                 setBorrowerConfVia('tap');
@@ -1111,6 +1114,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
             <button
               type="button"
               className="vachan-primary-btn"
+              disabled={orbState === 'thinking'}
               onClick={() => {
                 handleSeal(
                   'tap',
