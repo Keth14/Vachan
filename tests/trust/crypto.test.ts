@@ -49,7 +49,7 @@ describe('Cryptographic Operations and Fixtures (Task 6, SPEC 11.2 & Appendix C)
 
   describe('Golden Package Expected Values and Verification', () => {
     it('reproduces exact termsHash, recordHash, agreementFingerprint, signerKeyId', () => {
-      const record = fixtures.goldenPackage.record as any;
+      const record = structuredClone(fixtures.goldenPackage.record) as any;
 
       const termsHash = computeTermsHash(record);
       expect(termsHash).toBe(fixtures.goldenExpected.termsHash);
@@ -65,7 +65,7 @@ describe('Cryptographic Operations and Fixtures (Task 6, SPEC 11.2 & Appendix C)
     });
 
     it('verifies the golden package signature', () => {
-      const record = fixtures.goldenPackage.record as any;
+      const record = structuredClone(fixtures.goldenPackage.record) as any;
       const recordBytes = canonicalizeToBytes(record);
       const digest = sha256(recordBytes);
       const pubKey = hexToBytes(fixtures.goldenPackage.signature.publicKey);
@@ -86,7 +86,7 @@ describe('Cryptographic Operations and Fixtures (Task 6, SPEC 11.2 & Appendix C)
       expect(keyPair.publicKeyHex.length).toBe(130);
       expect(keyPair.publicKeyHex.startsWith('04')).toBe(true);
 
-      const record = fixtures.goldenPackage.record as any;
+      const record = structuredClone(fixtures.goldenPackage.record) as any;
       const pkg = buildPackage(record, keyPair.privateKey);
 
       expect(pkg.recordHash).toBe(fixtures.goldenExpected.recordHash);
@@ -101,7 +101,7 @@ describe('Cryptographic Operations and Fixtures (Task 6, SPEC 11.2 & Appendix C)
 
     it('constructs and rejects a genuine high-S twin of a valid signature', () => {
       const keyPair = generateKeyPair();
-      const record = fixtures.goldenPackage.record as any;
+      const record = structuredClone(fixtures.goldenPackage.record) as any;
       const pkg = buildPackage(record, keyPair.privateKey);
 
       // Low-S signature compact hex is 64 bytes (128 hex chars): r (64 hex) || s (64 hex)

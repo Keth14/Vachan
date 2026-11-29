@@ -7,10 +7,10 @@ import {
 import fixtures from '../fixtures/crypto-fixtures.json';
 
 describe('Schema Strictness (SPEC 6.3, 6.4)', () => {
-  const goldenRecord = fixtures.goldenPackage.record as any;
+  const getGoldenRecord = () => structuredClone(fixtures.goldenPackage.record) as any;
 
   it('validates a valid record successfully', () => {
-    const parseRes = AgreementRecordSchema.safeParse(goldenRecord);
+    const parseRes = AgreementRecordSchema.safeParse(getGoldenRecord());
     expect(parseRes.success).toBe(true);
   });
 
@@ -20,13 +20,44 @@ describe('Schema Strictness (SPEC 6.3, 6.4)', () => {
     expect(isCanonicalString('trailing space  ')).toBe(false);
     expect(isCanonicalString('double  space')).toBe(false);
     expect(isCanonicalString('control\u007Fchar')).toBe(false);
+    expect(isCanonicalString('control\u0000char')).toBe(false);
+    expect(isCanonicalString('control\u001Fchar')).toBe(false);
+  });
+
+  it('counts name length using Unicode code points rather than UTF-16 code units', () => {
+    const golden = getGoldenRecord();
+
+    // 40 code points: Hindi characters
+    const valid40CodePoints = 'अ'.repeat(40);
+    expect([...valid40CodePoints].length).toBe(40);
+    golden.parties.borrower.name = valid40CodePoints;
+    expect(AgreementRecordSchema.safeParse(golden).success).toBe(true);
+
+    // 41 code points
+    const invalid41CodePoints = 'अ'.repeat(41);
+    expect([...invalid41CodePoints].length).toBe(41);
+    golden.parties.borrower.name = invalid41CodePoints;
+    expect(AgreementRecordSchema.safeParse(golden).success).toBe(false);
+  });
+
+  it('enforces lowercase UUID v4 for agreementId', () => {
+    const golden = getGoldenRecord();
+
+    // Uppercase UUID must be rejected
+    golden.agreementId = golden.agreementId.toUpperCase();
+    expect(AgreementRecordSchema.safeParse(golden).success).toBe(false);
+
+    // Non-v4 UUID (version 1) must be rejected
+    golden.agreementId = '7b1e6c2a-4d3f-1a58-9c1b-2f6d8e0a4b11';
+    expect(AgreementRecordSchema.safeParse(golden).success).toBe(false);
   });
 
   it('rejects rateBps 0 with ratePeriod or method not none', () => {
+    const golden = getGoldenRecord();
     const invalidRate1 = {
-      ...goldenRecord,
+      ...golden,
       terms: {
-        ...goldenRecord.terms,
+        ...golden.terms,
         rateBps: 0,
         ratePeriod: 'month',
         method: 'none',
@@ -36,9 +67,9 @@ describe('Schema Strictness (SPEC 6.3, 6.4)', () => {
     expect(res1.success).toBe(false);
 
     const invalidRate2 = {
-      ...goldenRecord,
+      ...golden,
       terms: {
-        ...goldenRecord.terms,
+        ...golden.terms,
         rateBps: 0,
         ratePeriod: 'none',
         method: 'simple',
@@ -49,10 +80,11 @@ describe('Schema Strictness (SPEC 6.3, 6.4)', () => {
   });
 
   it('rejects positive rate with ratePeriod none or method none', () => {
+    const golden = getGoldenRecord();
     const invalidRate3 = {
-      ...goldenRecord,
+      ...golden,
       terms: {
-        ...goldenRecord.terms,
+        ...golden.terms,
         rateBps: 200,
         ratePeriod: 'none',
         method: 'simple',
@@ -62,9 +94,9 @@ describe('Schema Strictness (SPEC 6.3, 6.4)', () => {
     expect(res3.success).toBe(false);
 
     const invalidRate4 = {
-      ...goldenRecord,
+      ...golden,
       terms: {
-        ...goldenRecord.terms,
+        ...golden.terms,
         rateBps: 200,
         ratePeriod: 'month',
         method: 'none',
@@ -75,26 +107,49 @@ describe('Schema Strictness (SPEC 6.3, 6.4)', () => {
   });
 
   it('rejects invalid names', () => {
+    const golden = getGoldenRecord();
     const emptyName = {
-      ...goldenRecord,
+      ...golden,
       parties: {
-        ...goldenRecord.parties,
+        ...golden.parties,
         lender: { name: '' },
       },
     };
     expect(AgreementRecordSchema.safeParse(emptyName).success).toBe(false);
 
     const longName = {
-      ...goldenRecord,
+      ...golden,
       parties: {
-        ...goldenRecord.parties,
+        ...golden.parties,
         lender: { name: 'A'.repeat(41) },
       },
     };
     expect(AgreementRecordSchema.safeParse(longName).success).toBe(false);
   });
 
-  it('validates envelope schema rejection of non-hex recordHash and signature', () => {
+  it('validates envelope schema rejection of uppercase hex, non-hex, and bad format', () => {
+    const goldenPkg = structuredClone(fixtures.goldenPackage) as any;
+
+    // Uppercase signature must be rejected
+    const uppercaseSig = {
+      ...goldenPkg,
+      signature: {
+        ...goldenPkg.signature,
+        value: goldenPkg.signature.value.toUpperCase(),
+      },
+    };
+    expect(EnvelopeSchema.safeParse(uppercaseSig).success).toBe(false);
+
+    // Uppercase publicKey must be rejected
+    const uppercasePub = {
+      ...goldenPkg,
+      signature: {
+        ...goldenPkg.signature,
+        publicKey: goldenPkg.signature.publicKey.toUpperCase(),
+      },
+    };
+    expect(EnvelopeSchema.safeParse(uppercasePub).success).toBe(false);
+
     const badEnvelope = {
       record: { schema: 'vachan.agreement/0.1' },
       recordHash: 'not-hex',
@@ -109,10 +164,11 @@ describe('Schema Strictness (SPEC 6.3, 6.4)', () => {
 
   describe('Approved Constants & Regression Tests', () => {
     it('rejects misleading identity disclaimer claims', () => {
+      const golden = getGoldenRecord();
       const misleadingIdentity = {
-        ...goldenRecord,
+        ...golden,
         disclaimers: {
-          ...goldenRecord.disclaimers,
+          ...golden.disclaimers,
           identity: 'Identity verified with Aadhaar / Passport.',
         },
       };
@@ -121,10 +177,11 @@ describe('Schema Strictness (SPEC 6.3, 6.4)', () => {
     });
 
     it('rejects misleading legal disclaimer claims', () => {
+      const golden = getGoldenRecord();
       const misleadingLegal = {
-        ...goldenRecord,
+        ...golden,
         disclaimers: {
-          ...goldenRecord.disclaimers,
+          ...golden.disclaimers,
           legal: 'Legally binding personal loan contract under Indian Contract Act.',
         },
       };
@@ -133,8 +190,9 @@ describe('Schema Strictness (SPEC 6.3, 6.4)', () => {
     });
 
     it('rejects modified notRecorded text', () => {
+      const golden = getGoldenRecord();
       const misleadingNotRecorded = {
-        ...goldenRecord,
+        ...golden,
         notRecorded: 'This record covers all terms agreed orally including collateral.',
       };
       const res = AgreementRecordSchema.safeParse(misleadingNotRecorded);
@@ -142,28 +200,29 @@ describe('Schema Strictness (SPEC 6.3, 6.4)', () => {
     });
 
     it('rejects control characters in participant names', () => {
+      const golden = getGoldenRecord();
       const withNullChar = {
-        ...goldenRecord,
+        ...golden,
         parties: {
-          ...goldenRecord.parties,
+          ...golden.parties,
           borrower: { name: 'Test\u0000Borrower' },
         },
       };
       expect(AgreementRecordSchema.safeParse(withNullChar).success).toBe(false);
 
       const withEscapeChar = {
-        ...goldenRecord,
+        ...golden,
         parties: {
-          ...goldenRecord.parties,
+          ...golden.parties,
           borrower: { name: 'Test\u001BBorrower' },
         },
       };
       expect(AgreementRecordSchema.safeParse(withEscapeChar).success).toBe(false);
 
       const withBellChar = {
-        ...goldenRecord,
+        ...golden,
         parties: {
-          ...goldenRecord.parties,
+          ...golden.parties,
           borrower: { name: 'Test\u0007Borrower' },
         },
       };
@@ -171,8 +230,9 @@ describe('Schema Strictness (SPEC 6.3, 6.4)', () => {
     });
 
     it('accepts valid approved Hindi constants for hi-IN record', () => {
+      const golden = getGoldenRecord();
       const hindiRecord = {
-        ...goldenRecord,
+        ...golden,
         language: 'hi-IN',
         notRecorded:
           'यह रिकॉर्ड सिर्फ़ रकम, ब्याज, अवधि, अंत में एक भुगतान और पैसे मिलने की स्थिति दर्ज करता है। इसके अलावा जो भी तय हुआ है, वह दर्ज नहीं है।',

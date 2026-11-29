@@ -1,7 +1,10 @@
 import Decimal from 'decimal.js';
 
-// Configure Decimal.js with at least 40 digits precision and half-up rounding
-Decimal.set({ precision: 50, rounding: Decimal.ROUND_HALF_UP });
+// Isolated Decimal configuration for deterministic financial arithmetic
+export const FinanceDecimal = Decimal.clone({
+  precision: 50,
+  rounding: Decimal.ROUND_HALF_UP,
+});
 
 export class FinanceOverflowError extends Error {
   readonly code = 'E_OVERFLOW';
@@ -105,40 +108,40 @@ export function validateFinanceInput(input: FinanceInput): void {
 export function calculateFinance(input: FinanceInput): FinanceResult {
   validateFinanceInput(input);
 
-  const P = new Decimal(input.principalPaise);
-  const r = new Decimal(input.rateBps).dividedBy(10000);
-  const n = new Decimal(input.durationMonths);
+  const P = new FinanceDecimal(input.principalPaise);
+  const r = new FinanceDecimal(input.rateBps).dividedBy(10000);
+  const n = new FinanceDecimal(input.durationMonths);
 
-  let rawTotal: Decimal;
+  let rawTotal: InstanceType<typeof FinanceDecimal>;
 
   if (input.rateBps === 0) {
     rawTotal = P;
   } else if (input.method === 'simple') {
     if (input.ratePeriod === 'month') {
       // Simple, rate per month: total = P * (1 + r * n)
-      rawTotal = P.times(new Decimal(1).plus(r.times(n)));
+      rawTotal = P.times(new FinanceDecimal(1).plus(r.times(n)));
     } else {
       // Simple, rate per year: total = P * (1 + r * n / 12)
-      rawTotal = P.times(new Decimal(1).plus(r.times(n).dividedBy(12)));
+      rawTotal = P.times(new FinanceDecimal(1).plus(r.times(n).dividedBy(12)));
     }
   } else {
     // compound_monthly
     if (input.ratePeriod === 'month') {
       // Compound monthly, rate per month: total = P * (1 + r)^n
-      rawTotal = P.times(new Decimal(1).plus(r).pow(n));
+      rawTotal = P.times(new FinanceDecimal(1).plus(r).pow(n));
     } else {
       // Compound monthly, rate per year: monthly rate m = r / 12, total = P * (1 + m)^n
       const m = r.dividedBy(12);
-      rawTotal = P.times(new Decimal(1).plus(m).pow(n));
+      rawTotal = P.times(new FinanceDecimal(1).plus(m).pow(n));
     }
   }
 
   // Perform single half-up rounding to the nearest paise at the end of the calculation
-  const roundedTotal = rawTotal.toDecimalPlaces(0, Decimal.ROUND_HALF_UP);
+  const roundedTotal = rawTotal.toDecimalPlaces(0, FinanceDecimal.ROUND_HALF_UP);
   const roundedInterest = roundedTotal.minus(P);
 
   // Overflow check: compare as Decimal against Number.MAX_SAFE_INTEGER before converting
-  const maxSafe = new Decimal(Number.MAX_SAFE_INTEGER);
+  const maxSafe = new FinanceDecimal(Number.MAX_SAFE_INTEGER);
   if (roundedTotal.greaterThan(maxSafe) || roundedInterest.greaterThan(maxSafe)) {
     throw new FinanceOverflowError(
       `Financial calculation result exceeds Number.MAX_SAFE_INTEGER (${Number.MAX_SAFE_INTEGER})`
@@ -157,16 +160,16 @@ export function calculateFinance(input: FinanceInput): FinanceResult {
     const yearlySimple = input.ratePeriod === 'month' ? r.times(12) : r;
     yearlySimpleStr = yearlySimple
       .times(100)
-      .toDecimalPlaces(2, Decimal.ROUND_HALF_UP)
+      .toDecimalPlaces(2, FinanceDecimal.ROUND_HALF_UP)
       .toFixed(2);
 
     // Monthly rate m
     const m = input.ratePeriod === 'month' ? r : r.dividedBy(12);
     // Effective yearly rate, compound monthly: (1 + m)^12 - 1
-    const effectiveCompound = new Decimal(1).plus(m).pow(12).minus(1);
+    const effectiveCompound = new FinanceDecimal(1).plus(m).pow(12).minus(1);
     effectiveCompoundStr = effectiveCompound
       .times(100)
-      .toDecimalPlaces(2, Decimal.ROUND_HALF_UP)
+      .toDecimalPlaces(2, FinanceDecimal.ROUND_HALF_UP)
       .toFixed(2);
   }
 

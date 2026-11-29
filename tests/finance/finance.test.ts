@@ -261,28 +261,21 @@ describe('Deterministic Finance Engine', () => {
 
   describe('Overflow and Bounds Tests (SPEC 7.4)', () => {
     it('₹1 crore @ 100%/month compound 120mo throws FinanceOverflowError with E_OVERFLOW', () => {
-      expect(() =>
+      let threw = false;
+      try {
         calculateFinance({
           principalPaise: 1000000000, // ₹1 crore
           rateBps: 10000, // 100%
           ratePeriod: 'month',
           method: 'compound_monthly',
           durationMonths: 120,
-        })
-      ).toThrow(FinanceOverflowError);
-
-      try {
-        calculateFinance({
-          principalPaise: 1000000000,
-          rateBps: 10000,
-          ratePeriod: 'month',
-          method: 'compound_monthly',
-          durationMonths: 120,
         });
       } catch (err) {
+        threw = true;
         expect(err).toBeInstanceOf(FinanceOverflowError);
         expect((err as FinanceOverflowError).code).toBe('E_OVERFLOW');
       }
+      expect(threw).toBe(true);
     });
 
     it('₹1 crore @ 100%/year compound 120mo is large but valid safe integer', () => {

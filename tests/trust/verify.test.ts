@@ -15,10 +15,12 @@ import {
 import { generateAgreementId } from '../../src/engines/trust/id';
 
 describe('Independent Verification Contract (Task 6 & 7, SPEC 11.5)', () => {
-  const goldenPkg = fixtures.goldenPackage as unknown as ExportPackage;
+  const getGoldenPkg = (): ExportPackage =>
+    structuredClone(fixtures.goldenPackage) as unknown as ExportPackage;
 
   describe('1. Sign-then-verify and Golden Package', () => {
     it('verifies the independently supplied golden package', () => {
+      const goldenPkg = getGoldenPkg();
       const result = verifyPackage(JSON.stringify(goldenPkg));
       expect(result.valid).toBe(true);
       if (result.valid) {
@@ -33,6 +35,7 @@ describe('Independent Verification Contract (Task 6 & 7, SPEC 11.5)', () => {
     });
 
     it('fresh sign-then-verify succeeds', () => {
+      const goldenPkg = getGoldenPkg();
       const keyPair = generateKeyPair();
       const pkg = buildPackage(goldenPkg.record, keyPair.privateKey);
       const result = verifyPackage(JSON.stringify(pkg));
@@ -40,6 +43,7 @@ describe('Independent Verification Contract (Task 6 & 7, SPEC 11.5)', () => {
     });
 
     it('works with both string and Uint8Array inputs', () => {
+      const goldenPkg = getGoldenPkg();
       const jsonStr = JSON.stringify(goldenPkg);
       const bytes = new TextEncoder().encode(jsonStr);
 
@@ -51,6 +55,7 @@ describe('Independent Verification Contract (Task 6 & 7, SPEC 11.5)', () => {
     });
 
     it('harmless JSON formatting and property order changes preserve validity', () => {
+      const goldenPkg = getGoldenPkg();
       // Re-ordered top-level keys and indented
       const reordered = {
         signature: goldenPkg.signature,
@@ -65,7 +70,7 @@ describe('Independent Verification Contract (Task 6 & 7, SPEC 11.5)', () => {
 
   describe('2. Tamper and Forged Key Negative Tests', () => {
     it('changing a signed financial amount fails with E_HASH_MISMATCH', () => {
-      const tampered = JSON.parse(JSON.stringify(goldenPkg));
+      const tampered = getGoldenPkg();
       tampered.record.terms.principalPaise = 2000000;
       const res = verifyPackage(JSON.stringify(tampered));
       expect(res.valid).toBe(false);
@@ -73,7 +78,7 @@ describe('Independent Verification Contract (Task 6 & 7, SPEC 11.5)', () => {
     });
 
     it('changing a signed name fails with E_HASH_MISMATCH', () => {
-      const tampered = JSON.parse(JSON.stringify(goldenPkg));
+      const tampered = getGoldenPkg();
       tampered.record.parties.lender.name = 'Forged Lender';
       const res = verifyPackage(JSON.stringify(tampered));
       expect(res.valid).toBe(false);
@@ -81,7 +86,7 @@ describe('Independent Verification Contract (Task 6 & 7, SPEC 11.5)', () => {
     });
 
     it('changing disbursement status fails with E_HASH_MISMATCH', () => {
-      const tampered = JSON.parse(JSON.stringify(goldenPkg));
+      const tampered = getGoldenPkg();
       tampered.record.disbursement.status = 'not_yet_received';
       const res = verifyPackage(JSON.stringify(tampered));
       expect(res.valid).toBe(false);
@@ -89,7 +94,7 @@ describe('Independent Verification Contract (Task 6 & 7, SPEC 11.5)', () => {
     });
 
     it('changing a confirmation fails with E_HASH_MISMATCH', () => {
-      const tampered = JSON.parse(JSON.stringify(goldenPkg));
+      const tampered = getGoldenPkg();
       tampered.record.confirmations[0].via = 'voice';
       const res = verifyPackage(JSON.stringify(tampered));
       expect(res.valid).toBe(false);
@@ -97,7 +102,7 @@ describe('Independent Verification Contract (Task 6 & 7, SPEC 11.5)', () => {
     });
 
     it('changing a value and recomputing recordHash fails with E_SIGNATURE_INVALID', () => {
-      const tampered = JSON.parse(JSON.stringify(goldenPkg));
+      const tampered = getGoldenPkg();
       tampered.record.terms.principalPaise = 5000000;
       tampered.record.computed.totalPaise = 6200000;
       tampered.record.computed.interestPaise = 1200000;
@@ -110,6 +115,7 @@ describe('Independent Verification Contract (Task 6 & 7, SPEC 11.5)', () => {
     });
 
     it('an independently re-signed record verifies under its new key with a different signer key ID', () => {
+      const goldenPkg = getGoldenPkg();
       const newKeyPair = generateKeyPair();
       const reSignedPkg = buildPackage(goldenPkg.record, newKeyPair.privateKey);
 
@@ -124,7 +130,7 @@ describe('Independent Verification Contract (Task 6 & 7, SPEC 11.5)', () => {
 
   describe('3. Structural and Schema Failures', () => {
     it('extra top-level fields are rejected with E_SCHEMA', () => {
-      const tampered: any = JSON.parse(JSON.stringify(goldenPkg));
+      const tampered: any = getGoldenPkg();
       tampered.extraField = 'malicious';
       const res = verifyPackage(JSON.stringify(tampered));
       expect(res.valid).toBe(false);
@@ -132,7 +138,7 @@ describe('Independent Verification Contract (Task 6 & 7, SPEC 11.5)', () => {
     });
 
     it('missing top-level fields are rejected with E_SCHEMA', () => {
-      const tampered: any = JSON.parse(JSON.stringify(goldenPkg));
+      const tampered: any = getGoldenPkg();
       delete tampered.recordHash;
       const res = verifyPackage(JSON.stringify(tampered));
       expect(res.valid).toBe(false);
@@ -140,23 +146,23 @@ describe('Independent Verification Contract (Task 6 & 7, SPEC 11.5)', () => {
     });
 
     it('extra fields in record are rejected with E_SCHEMA', () => {
-      const tampered = JSON.parse(JSON.stringify(goldenPkg));
-      tampered.record.terms.extra = 'unexpected';
+      const tampered = getGoldenPkg();
+      (tampered.record.terms as any).extra = 'unexpected';
       const res = verifyPackage(JSON.stringify(tampered));
       expect(res.valid).toBe(false);
       if (!res.valid) expect(res.code).toBe('E_SCHEMA');
     });
 
     it('incorrect field types are rejected with E_SCHEMA', () => {
-      const tampered = JSON.parse(JSON.stringify(goldenPkg));
-      tampered.record.terms.principalPaise = '1000000'; // string instead of number
+      const tampered = getGoldenPkg();
+      (tampered.record.terms as any).principalPaise = '1000000'; // string instead of number
       const res = verifyPackage(JSON.stringify(tampered));
       expect(res.valid).toBe(false);
       if (!res.valid) expect(res.code).toBe('E_SCHEMA');
     });
 
     it('non-canonical strings (e.g. decomposed Unicode) are rejected with E_SCHEMA', () => {
-      const tampered = JSON.parse(JSON.stringify(goldenPkg));
+      const tampered = getGoldenPkg();
       tampered.record.parties.lender.name = 'Test\u0065\u0301 Lender'; // decomposed é
       const res = verifyPackage(JSON.stringify(tampered));
       expect(res.valid).toBe(false);
@@ -164,8 +170,8 @@ describe('Independent Verification Contract (Task 6 & 7, SPEC 11.5)', () => {
     });
 
     it('unsupported schema version returns E_SCHEMA_VERSION', () => {
-      const tampered = JSON.parse(JSON.stringify(goldenPkg));
-      tampered.record.schema = 'vachan.agreement/9.9';
+      const tampered = getGoldenPkg();
+      tampered.record.schema = 'vachan.agreement/9.9' as any;
       const res = verifyPackage(JSON.stringify(tampered));
       expect(res.valid).toBe(false);
       if (!res.valid) expect(res.code).toBe('E_SCHEMA_VERSION');
@@ -206,6 +212,7 @@ describe('Independent Verification Contract (Task 6 & 7, SPEC 11.5)', () => {
 
     it('exactly 204,800 bytes passes size gate', () => {
       // Build package with padded whitespace in JSON so total bytes is exactly 204,800
+      const goldenPkg = getGoldenPkg();
       const baseStr = JSON.stringify(goldenPkg);
       const baseLen = new TextEncoder().encode(baseStr).length;
       const padding = ' '.repeat(204800 - baseLen);
@@ -218,6 +225,7 @@ describe('Independent Verification Contract (Task 6 & 7, SPEC 11.5)', () => {
     });
 
     it('exactly 204,801 bytes fails size gate with E_TOO_LARGE', () => {
+      const goldenPkg = getGoldenPkg();
       const baseStr = JSON.stringify(goldenPkg);
       const baseLen = new TextEncoder().encode(baseStr).length;
       const padding = ' '.repeat(204801 - baseLen);
@@ -244,8 +252,9 @@ describe('Independent Verification Contract (Task 6 & 7, SPEC 11.5)', () => {
 
   describe('5. Semantic Verification (Compute and Confirmations)', () => {
     it('signed incorrect computed values return E_COMPUTE_MISMATCH', () => {
+      const goldenPkg = getGoldenPkg();
       const keyPair = generateKeyPair();
-      const rec = JSON.parse(JSON.stringify(goldenPkg.record));
+      const rec = goldenPkg.record;
       rec.computed.totalPaise = 9999999; // Incorrect computed total
       const termsHash = computeTermsHash(rec);
       rec.confirmations[0].termsHash = termsHash;
@@ -258,8 +267,9 @@ describe('Independent Verification Contract (Task 6 & 7, SPEC 11.5)', () => {
     });
 
     it('overflow during financial recomputation returns E_COMPUTE_MISMATCH', () => {
+      const goldenPkg = getGoldenPkg();
       const keyPair = generateKeyPair();
-      const rec = JSON.parse(JSON.stringify(goldenPkg.record));
+      const rec = goldenPkg.record;
       rec.terms.principalPaise = 1000000000;
       rec.terms.rateBps = 10000;
       rec.terms.ratePeriod = 'month';
@@ -277,8 +287,9 @@ describe('Independent Verification Contract (Task 6 & 7, SPEC 11.5)', () => {
     });
 
     it('incorrect confirmation termsHash returns E_CONFIRMATIONS_INVALID', () => {
+      const goldenPkg = getGoldenPkg();
       const keyPair = generateKeyPair();
-      const rec = JSON.parse(JSON.stringify(goldenPkg.record));
+      const rec = goldenPkg.record;
       rec.confirmations[0].termsHash = '0000000000000000000000000000000000000000000000000000000000000000';
       const pkg = buildPackage(rec, keyPair.privateKey);
 
@@ -288,8 +299,9 @@ describe('Independent Verification Contract (Task 6 & 7, SPEC 11.5)', () => {
     });
 
     it('only one confirmation returns E_CONFIRMATIONS_INVALID, not E_SCHEMA', () => {
+      const goldenPkg = getGoldenPkg();
       const keyPair = generateKeyPair();
-      const rec = JSON.parse(JSON.stringify(goldenPkg.record));
+      const rec = goldenPkg.record;
       rec.confirmations = [rec.confirmations[0]]; // valid schema, only 1 item
       const pkg = buildPackage(rec, keyPair.privateKey);
 
@@ -299,8 +311,9 @@ describe('Independent Verification Contract (Task 6 & 7, SPEC 11.5)', () => {
     });
 
     it('duplicate borrower confirmation without lender returns E_CONFIRMATIONS_INVALID', () => {
+      const goldenPkg = getGoldenPkg();
       const keyPair = generateKeyPair();
-      const rec = JSON.parse(JSON.stringify(goldenPkg.record));
+      const rec = goldenPkg.record;
       rec.confirmations = [rec.confirmations[0], rec.confirmations[0]];
       const pkg = buildPackage(rec, keyPair.privateKey);
 
@@ -319,17 +332,18 @@ describe('Independent Verification Contract (Task 6 & 7, SPEC 11.5)', () => {
     });
 
     it('(b) unsupported schema version with otherwise invalid fields returns E_SCHEMA_VERSION, not E_SCHEMA', () => {
-      const tampered = JSON.parse(JSON.stringify(goldenPkg));
-      tampered.record.schema = 'vachan.agreement/9.9';
-      tampered.record.terms.invalidField = 'garbage'; // would fail strict record schema
+      const tampered = getGoldenPkg();
+      tampered.record.schema = 'vachan.agreement/9.9' as any;
+      (tampered.record.terms as any).invalidField = 'garbage'; // would fail strict record schema
       const res = verifyPackage(JSON.stringify(tampered));
       expect(res.valid).toBe(false);
       if (!res.valid) expect(res.code).toBe('E_SCHEMA_VERSION');
     });
 
     it('(c) package with 1 confirmation returns E_CONFIRMATIONS_INVALID, not E_SCHEMA', () => {
+      const goldenPkg = getGoldenPkg();
       const keyPair = generateKeyPair();
-      const rec = JSON.parse(JSON.stringify(goldenPkg.record));
+      const rec = goldenPkg.record;
       rec.confirmations = [rec.confirmations[0]];
       const pkg = buildPackage(rec, keyPair.privateKey);
 
@@ -339,7 +353,7 @@ describe('Independent Verification Contract (Task 6 & 7, SPEC 11.5)', () => {
     });
 
     it('(d) package with bad hash and bad signature returns E_HASH_MISMATCH', () => {
-      const tampered = JSON.parse(JSON.stringify(goldenPkg));
+      const tampered = getGoldenPkg();
       tampered.recordHash = '0000000000000000000000000000000000000000000000000000000000000000';
       tampered.signature.value =
         '00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000';
@@ -351,6 +365,7 @@ describe('Independent Verification Contract (Task 6 & 7, SPEC 11.5)', () => {
 
   describe('7. Hostile Environment Compatibility (Task 10)', () => {
     it('executes full trust flow with crypto.subtle and crypto.randomUUID stubbed to undefined', () => {
+      const goldenPkg = getGoldenPkg();
       const subtleDesc = Object.getOwnPropertyDescriptor(globalThis.crypto, 'subtle') ||
         Object.getOwnPropertyDescriptor(Object.getPrototypeOf(globalThis.crypto), 'subtle');
       const randomUUIDDesc = Object.getOwnPropertyDescriptor(globalThis.crypto, 'randomUUID') ||

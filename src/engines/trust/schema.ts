@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-// Full control characters pattern (U+0000 to U+001F, U+007F, U+0080 to U+009F)
+// Full C0 and C1 control characters (U+0000 to U+001F, U+007F, U+0080 to U+009F)
 const CONTROL_CHARS = /[\u0000-\u001F\u007F-\u009F]/;
 const LONE_SURROGATES = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 const DOUBLE_SPACE = / {2,}/;
@@ -48,9 +48,14 @@ export const PartySchema = z
     name: z
       .string()
       .refine(
-        (val) => isCanonicalString(val) && !CONTROL_CHARS.test(val) && val.length >= 1 && val.length <= 40,
+        (val) => {
+          if (!isCanonicalString(val) || CONTROL_CHARS.test(val)) return false;
+          // Count Unicode code points rather than UTF-16 code units
+          const codePoints = [...val].length;
+          return codePoints >= 1 && codePoints <= 40;
+        },
         {
-          message: 'Name must be 1 to 40 characters in canonical form without control characters',
+          message: 'Name must be 1 to 40 Unicode code points in canonical form without control characters',
         }
       ),
   })
@@ -168,10 +173,12 @@ export const DisclaimersSchema = z
   })
   .strict();
 
+const UUID_V4_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
 export const AgreementRecordSchema = z
   .object({
     schema: z.literal('vachan.agreement/0.1'),
-    agreementId: z.string().uuid(),
+    agreementId: z.string().regex(UUID_V4_REGEX, 'agreementId must be lowercase UUID v4'),
     mode: z.enum(['live', 'demo']),
     createdAt: z.string().datetime(),
     language: z.enum(['hi-IN', 'en-IN']),
@@ -238,10 +245,10 @@ export const EnvelopeSchema = z
         alg: z.literal('ECDSA-P256-SHA256'),
         publicKey: z
           .string()
-          .regex(/^[0-9a-fA-F]{130}$/, 'publicKey must be 130 hex characters'),
+          .regex(/^04[0-9a-f]{128}$/, 'publicKey must be 130 lowercase hex characters starting with 04'),
         value: z
           .string()
-          .regex(/^[0-9a-fA-F]{128}$/, 'signature value must be 128 hex characters'),
+          .regex(/^[0-9a-f]{128}$/, 'signature value must be 128 lowercase hex characters'),
       })
       .strict(),
   })
