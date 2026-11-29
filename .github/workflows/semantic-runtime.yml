@@ -1,0 +1,57 @@
+name: Conversation runtime acceptance
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: ["main"]
+    paths:
+      - 'server/**'
+      - 'asr/**'
+      - 'src/**'
+      - 'docker-compose.yml'
+      - 'nginx.conf'
+      - 'tests/runtime/**'
+      - '.github/workflows/semantic-runtime.yml'
+permissions:
+  contents: read
+concurrency:
+  group: conversation-runtime-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  runtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Build and start the actual Docker application
+        run: docker compose up --build -d
+      - name: Verify static app and wait for local inference models
+        run: |
+          for n in $(seq 1 60); do curl -fsS http://localhost:3000/healthz && break; sleep 2; done
+          curl -fsS http://localhost:3000/healthz
+          for n in $(seq 1 180); do
+            status=$(curl -fsS http://localhost:3000/api/semantic/status || true)
+            if echo "$status" | jq -e '.mode=="local" and .ready and .speech=="local" and .speechReady' >/dev/null 2>&1; then echo "Local models ready"; exit 0; fi
+            sleep 5
+          done
+          docker compose ps -a
+          exit 1
+      - name: Actual local semantic model on independent multilingual cases
+        run: node tests/runtime/semantic-smoke.mjs
+      - name: Generate fictional synthetic speech and install browser test runner
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y espeak-ng
+          espeak-ng -v en-in -s 135 -w /tmp/vachan-conversation.wav "My name is Ram. I am lending Krishna two thousand rupees. Krishna will return two thousand two hundred rupees in six months. Krishna has received all the money."
+          npm install --no-save --package-lock=false playwright@1.51.1
+          npx playwright install --with-deps chromium
+      - name: Speech model and real Chrome recording
+        run: node tests/runtime/browser-smoke.mjs
+      - name: Runtime diagnostics
+        if: failure()
+        run: docker compose logs --tail=80
+      - name: Shut down
+        if: always()
+        run: docker compose down -v
