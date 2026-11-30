@@ -330,3 +330,38 @@ export function proposeFixedAmounts(turns: DiscussionTurn[]): ConversationUnders
   if(/\b(?:by\s+next\s+week|by\s+(?:the\s+)?end\s+of\s+(?:the|this|next)\s+week)\b/iu.test(text)){delete u.terms.durationMonths;delete u.terms.durationDays;u.durationHint='end_of_week';}
   return u;
 }
+
+
+/** An uncertain ASR transcript can still contain a useful candidate. This is
+ * never an accepted fact: the guided prompt must read BOTH amounts and the
+ * duration back and obtain an explicit answer before using it. Restrict to
+ * exactly two distinct numeric monetary candidates and an explicit repayment
+ * cue; ambiguous, conditional and unsupported terms go to full interpretation. */
+export function proposeUncertainFixedExchange(turns: DiscussionTurn[]): ConversationUnderstanding | null {
+  if (!turns.length || turns.some(t=>t.question)) return null;
+  const text=turns.map(t=>t.text).join(' ').replace(/[’]/g,"'").trim();
+  if(hasForeignCurrency(text)||/[?%]|\b(?:no|not|never|or|maybe|might|unless|if|every|each|per|percent|percentage|interest|instalments?|installments?|collateral|pledge|instead|don't|won't|can't|half|partial|within|except|fee|fees|penalty|penalties|late)\b|नहीं|या|प्रतिशत/iu.test(text))return null;
+  // Remove the explicit time expression before counting monetary candidates.
+  // Other numbers (dates, competing offers, additional costs) block this path.
+  const durationMatches=[...text.matchAll(/\b(?:in|after)\s+((?:a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\d+)\s+(?:days?|weeks?))\b/giu)];
+  if(durationMatches.length!==1)return null;
+  const duration=durationMatches[0];
+  const days=parseDayDuration(duration[1]);
+  if(days===undefined)return null;
+  const moneyText=text.slice(0,duration.index)+text.slice(duration.index!+duration[0].length);
+  const amounts=[...moneyText.matchAll(/(?<![\d.,])(?:₹\s*)?(\d+(?:,\d{2,3})*(?:\.\d{1,2})?)(?![\d.,])/gu)];
+  if(amounts.length!==2)return null;
+  const [first,second]=amounts;
+  const between=moneyText.slice(first.index!+first[0].length,second.index);
+  const after=moneyText.slice(second.index!+second[0].length);
+  // The second number must be associated with a repayment, not merely another
+  // amount. The first may be mistranscribed: ask rather than silently repair.
+  if(!/\b(?:return|repay|pay\s+back|want|need|expect)\b/iu.test(between)&&!/\bback\b/iu.test(after))return null;
+  if(!/\b(?:you|me|loan|borrow|lend|give|money|rupees)\b/iu.test(moneyText))return null;
+  const p=parseNumber(first[1]), t=parseNumber(second[1]);
+  if(p.status!=='valid'||t.status!=='valid'||p.paise===undefined||t.paise===undefined||p.paise<10000||p.paise>1000000000||t.paise<p.paise)return null;
+  const u=createEmptyUnderstanding();
+  u.segments=turns.map(t=>t.text);
+  u.terms={principalPaise:p.paise,fixedRepaymentPaise:t.paise,rateBps:0,ratePeriod:'none',method:'none',durationMonths:0,durationDays:days};
+  return u;
+}
