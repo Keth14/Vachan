@@ -234,8 +234,13 @@ export const VoiceConversationFlow: React.FC<Props> = ({
     }
 
     const statusAbort = new AbortController();
-    void getInterpreterStatus(statusAbort.signal).then(({ mode, speech, tts }) => {
+    let warmTimer: ReturnType<typeof setTimeout> | undefined;
+    let warmShown = false;
+    const readStatus = (): void => { void getInterpreterStatus(statusAbort.signal).then(({ mode, speech, tts, warming }) => {
       if (statusAbort.signal.aborted || consentStartedRef.current || stageRef.current !== 'START') return;
+      // Local models may still be downloading: keep checking until they answer, so the
+      // person gets the full conversation AI as soon as it is ready without reloading.
+      if (warming && mode === 'basic') { warmTimer = setTimeout(readStatus, 5000); if (warmShown) return; warmShown = true; }
       if (tts) ctrl.enableServerSpeech();
       const recording = mode !== 'basic' && !!speech && ctrl.enableTranscription();
       setRecordedSpeech(recording);
@@ -247,9 +252,11 @@ export const VoiceConversationFlow: React.FC<Props> = ({
       setSpokenNotice(disclosure);
       setStatusReady(true);
       ctrl.speak(disclosure,langTagRef.current,speedRef.current);
-    });
+    }); };
+    readStatus();
     return () => {
       statusAbort.abort();
+      if (warmTimer) clearTimeout(warmTimer);
       analysisRef.current?.abort();
       if(guidedTimerRef.current)clearTimeout(guidedTimerRef.current);
       discussionRef.current = [];

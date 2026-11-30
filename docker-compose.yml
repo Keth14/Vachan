@@ -10,22 +10,19 @@ services:
       VACHAN_AI_MODEL: qwen3:4b-instruct-2507-q4_K_M
       VACHAN_STT_URL: http://speaches:8000/v1/audio/transcriptions
       VACHAN_STT_MODEL: Systran/faster-whisper-small
-      VACHAN_DIARIZER_URL: http://diarizer:3002/diarize
-    depends_on:
-      model-init:
-        condition: service_completed_successfully
-      speech-init:
-        condition: service_completed_successfully
-      diarizer:
-        condition: service_healthy
+      # Speaker separation is optional: add the diarizer service (profile "speakers") and set
+      # VACHAN_DIARIZER_URL: http://diarizer:3002/diarize to enable it.
+    # No hard dependency on model downloads: the app must start in seconds and show
+    # "basic mode / AI warming up" until the local models answer (see /api/status).
     extra_hosts:
       - "host.docker.internal:host-gateway"
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3001/api/status').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
       interval: 10s
-      timeout: 3s
-      retries: 3
+      timeout: 5s
+      retries: 6
+      start_period: 15s
   vachan:
     build:
       context: .
@@ -45,6 +42,7 @@ services:
       retries: 3
       start_period: 3s
   diarizer:
+    profiles: ["speakers"]
     build:
       context: ./diarizer
     restart: unless-stopped

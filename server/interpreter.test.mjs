@@ -127,3 +127,25 @@ test('audio speaker alignment preserves words and does not label overlapping voi
   assert.equal(alignSpeakerTurns(words,spans,'different transcript'),undefined);
   assert.deepEqual(validateRequest({language:'en',turns:[{text:'I lend',speaker:'recording-1:speaker-0'}]}).turns,[{text:'I lend',speaker:'recording-1:speaker-0'}]);
 });
+test('local models still downloading: status reports basic+warming, then local once ready', async () => {
+  const local = { url: 'http://ollama:11434/api/chat', model: 'm1', key: '', local: true };
+  const stt = { url: 'http://speaches:8000/v1/audio/transcriptions', model: 's1', key: '', local: true };
+  let up = false;
+  const fetcher = async url => {
+    if (!up) throw Error('connection refused');
+    return String(url).endsWith('/api/tags') ? { ok: true, json: async () => ({ models: [{ name: 'm1' }] }) } : { ok: true, json: async () => ({}) };
+  };
+  await usingApi({ config: local, speechConfig: stt, fetcher }, async base => {
+    assert.deepEqual(await (await fetch(base + '/api/status')).json(), { mode: 'basic', warming: true });
+    up = true;
+    await new Promise(r => setTimeout(r, 4100));
+    assert.deepEqual(await (await fetch(base + '/api/status')).json(), { mode: 'local', speech: 'local' });
+  });
+});
+test('local model server up but required model not yet pulled stays in basic mode', async () => {
+  const local = { url: 'http://ollama:11434/api/chat', model: 'm1', key: '', local: true };
+  const fetcher = async url => String(url).endsWith('/api/tags') ? { ok: true, json: async () => ({ models: [{ name: 'other' }] }) } : { ok: true, json: async () => ({}) };
+  await usingApi({ config: local, speechConfig: null, fetcher }, async base => {
+    assert.deepEqual(await (await fetch(base + '/api/status')).json(), { mode: 'basic', warming: true });
+  });
+});

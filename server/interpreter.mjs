@@ -153,6 +153,17 @@ export async function transcribeWithModel(config, bytes, mime, fetcher = fetch, 
   return { text: text.trim(), ...(turns?{turns}:{}) };
 }
 export function createApi({ config = readConfig(), speechConfig = readConfig(process.env, 'STT'), diarizerUrl = process.env.VACHAN_DIARIZER_URL === 'http://diarizer:3002/diarize' ? process.env.VACHAN_DIARIZER_URL : undefined, fetcher = fetch, maxPerMinute = 20, synthesizer = null } = {}) {
+  let readyCache = { at: 0, value: { ai: true, stt: true, warming: false } };
+  async function readiness() {
+    if (Date.now() - readyCache.at < 4000) return readyCache.value;
+    const probe = async (url, check) => { try { const r = await fetcher(url, { redirect: 'error', signal: AbortSignal.timeout(1500) }); return r.ok && (!check || check(await r.json())); } catch { return false; } };
+    const [ai, stt] = await Promise.all([
+      !config || !config.local ? true : probe(new URL('/api/tags', config.url).href, d => Array.isArray(d?.models) && d.models.some(m => m?.name === config.model || m?.model === config.model)),
+      !speechConfig || !speechConfig.local ? true : probe(new URL('/health', speechConfig.url).href),
+    ]);
+    readyCache = { at: Date.now(), value: { ai, stt, warming: !!config?.local && (!ai || !stt) } };
+    return readyCache.value;
+  }
   let active = 0, windowStart = Date.now(), count = 0, speechCount = 0, speechActive = 0;
   return createServer(async (req, res) => {
     const send = (status, data) => {
@@ -161,7 +172,13 @@ export function createApi({ config = readConfig(), speechConfig = readConfig(pro
       res.end(JSON.stringify(data));
     };
     if (req.headers['sec-fetch-site'] === 'cross-site') return send(403, { error: 'forbidden' });
-    if (req.method === 'GET' && req.url === '/api/status') return send(200, { mode: config ? config.local ? 'local' : 'remote' : 'basic', ...(speechConfig && config ? { speech: speechConfig.local ? 'local' : 'remote' } : {}), ...(synthesizer ? { tts: true } : {}), ...(diarizerUrl&&speechConfig?.local?{speakerSeparation:true}:{}) });
+    if (req.method === 'GET' && req.url === '/api/status') {
+      // Local model services download weights on first start. Until they answer, report the
+      // limited basic mode (with warming:true) instead of promising AI that cannot respond yet.
+      const r = await readiness();
+      const aiOn = !!config && r.ai, sttOn = !!speechConfig && r.stt;
+      return send(200, { mode: aiOn ? config.local ? 'local' : 'remote' : 'basic', ...(r.warming ? { warming: true } : {}), ...(speechConfig && aiOn && sttOn ? { speech: speechConfig.local ? 'local' : 'remote' } : {}), ...(synthesizer ? { tts: true } : {}), ...(diarizerUrl&&speechConfig?.local&&aiOn&&sttOn?{speakerSeparation:true}:{}) });
+    }
     if(req.url==='/api/speak' && req.method==='POST') {
       if(!synthesizer)return send(503,{error:'not_configured'});
       if(String(req.headers['content-type']||'').split(';')[0].trim().toLowerCase()!=='application/json')return send(415,{error:'bad_request'});
