@@ -696,6 +696,12 @@ export const VoiceConversationFlow: React.FC<Props> = ({
         setIsPaused(true);
         return;
       }
+      if (modeRef.current !== 'basic' && discussionRef.current.length === 0) {
+        setErrorMsg(isHiRef.current ? 'अभी तक कुछ सुनाई नहीं दिया। पहले बात करें, फिर "बात पूरी हुई" दबाएँ।' : 'I have not heard anything yet. Talk first, then press Done talking.');
+        isPausedRef.current = true;
+        setIsPaused(true);
+        return;
+      }
       isPausedRef.current=false;
       setIsPaused(false);
       if (modeRef.current !== 'basic') analyzeDiscussion();

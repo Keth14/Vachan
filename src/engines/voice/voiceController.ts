@@ -473,8 +473,10 @@ export class VoiceController {
       this.finishCallback = null;
       this.activeCapture = null;
       this.setState('idle');
-      if(speakerTurns)this.callbacks.onFinalTranscript(text,{...context},speakerTurns);
-      else this.callbacks.onFinalTranscript(text, { ...context });
+      if(text.trim()){
+        if(speakerTurns)this.callbacks.onFinalTranscript(text,{...context},speakerTurns);
+        else this.callbacks.onFinalTranscript(text, { ...context });
+      }
       if (token !== this.generationToken || this.disposed) return;
       if (callback) callback(true);
       else if (options?.continuous) options.onEndedUnexpectedly?.();

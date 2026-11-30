@@ -59,7 +59,7 @@ export function captureAudio(win: any, opts: Options): CaptureHandle {
   const finish = () => {
     if (settled || finishing) return;
     finishing = true;
-    if (!recorder || recorder.state === 'inactive') { fail('No speech captured'); return; }
+    if (!recorder || recorder.state === 'inactive') { settled = true; release(); resolveResult(''); return; }
     try { recorder.stop(); } catch { fail('Microphone could not finish'); }
   };
   const cancel = () => fail('Capture cancelled');
@@ -84,7 +84,7 @@ export function captureAudio(win: any, opts: Options): CaptureHandle {
       recorder.onstop = async () => {
         release();
         if (settled) return;
-        if (!chunks.length || (observedFrames > 30 && voicedFrames === 0)) { fail('No speech captured'); return; }
+        if (!chunks.length || (observedFrames > 30 && voicedFrames === 0)) { settled = true; if (requestDeadline) clearTimeout(requestDeadline); resolveResult(''); return; }
         const type = recorder?.mimeType.split(';')[0] || chunks[0].type.split(';')[0] || 'audio/webm';
         const audio = new Blob(chunks, { type });
         chunks = [];
@@ -94,7 +94,8 @@ export function captureAudio(win: any, opts: Options): CaptureHandle {
           const r = await win.fetch('/api/transcribe', { method: 'POST', body: audio, headers: { 'Content-Type': type, ...(opts.continuous?{'X-Vachan-Discussion':'1'}:{}) }, signal: abort.signal });
           if (!r.ok) throw Error('Transcription unavailable');
           const data = await r.json();
-          if (typeof data?.text !== 'string' || !data.text.trim() || data.text.length > 12000) throw Error('No speech captured');
+          if (typeof data?.text !== 'string' || data.text.length > 12000) throw Error('Bad transcription');
+          if (!data.text.trim()) { settled = true; if (requestDeadline) clearTimeout(requestDeadline); resolveResult(''); return; }
           if (settled) return;
           if(Array.isArray(data.turns)){const turns=data.turns.filter((t:unknown):t is {speaker?:string;text:string}=>!!t&&typeof t==='object'&&typeof (t as any).text==='string'&&!!(t as any).text.trim()&&((t as any).speaker===undefined||typeof (t as any).speaker==='string'));if(turns.length)opts.onSpeakerTurns?.(turns);}
           settled = true;

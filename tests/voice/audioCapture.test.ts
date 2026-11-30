@@ -60,7 +60,7 @@ describe('Whole-discussion recording', () => {
     expect(h.fetcher.mock.calls[0][1].body.type).toBe('audio/webm');
     cap.cancel();
   });
-  it('ends a short response on a pause, but refuses silent recordings', async () => {
+  it('ends a short response on a pause, but resolves silence as empty without sending audio', async () => {
     vi.useFakeTimers();
     const h = harness(), cap = captureAudio(h.win, { continuous: false, onReady() {}, onProcessing() {} });
     await flush();
@@ -70,10 +70,9 @@ describe('Whole-discussion recording', () => {
     expect(await cap.result).toContain('two thousand');
     const h2 = harness(); h2.silence();
     const silent = captureAudio(h2.win, { continuous: false, onReady() {}, onProcessing() {} });
-    const rejected = expect(silent.result).rejects.toThrow('No speech captured');
     await flush();
     vi.advanceTimersByTime(25001);
-    await rejected;
+    expect(await silent.result).toBe('');
     expect(h2.fetcher).not.toHaveBeenCalled();
     expect(h2.stopTrack).toHaveBeenCalledOnce();
   });
