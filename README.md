@@ -159,13 +159,9 @@ Vachan enforces defense-in-depth through architectural constraints:
 - **Basic mode** is a limited phrase-based interpreter, not unrestricted understanding.
 - **Speaker labels** (optional diarizer) are estimates.
 
-## 8. AI-assisted development disclosure
+## 8. Development disclosure
 
-- **Antigravity (Google DeepMind):** initial lead developer.
-- **ChatGPT (OpenAI):** coordinator, product architecture, reviewer, fixed-repayment and confirmation changes.
-- **Claude (Anthropic):** independent technical, mathematical and cryptographic review; later startup, name-correction and repository fixes.
-- **Gemini (Google):** multilingual Hindi evaluation and research.
-- **Saketh (Founder):** vision, decisions and submission ownership.
+Vachan is a founder-led project developed with AI-assisted coding, architecture, research and independent technical review (Antigravity, ChatGPT, Claude and Gemini). Product decisions and submission ownership remain with the founder.
 
 ## 9. Further documents
 
