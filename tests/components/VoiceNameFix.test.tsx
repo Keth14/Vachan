@@ -1,0 +1,31 @@
+import { it, vi, expect } from 'vitest';
+import { render, screen, fireEvent, act } from '@testing-library/react';
+import { App } from '../../src/app/App';
+it('lets a person correct mis-heard names by typing before anyone confirms, and rejects identical names', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ mode: 'basic' }) })));
+  class MockRec { lang='';continuous=false;interimResults=false;maxAlternatives=1;onstart:any=null;onresult:any=null;onerror:any=null;onend:any=null;start(){this.onstart?.();}stop(){}abort(){} }
+  (window as any).SpeechRecognition = MockRec;
+  Object.defineProperty(window,'isSecureContext',{value:true,configurable:true});
+  Object.defineProperty(window,'speechSynthesis',{value:{getVoices:()=>[{lang:'en-IN',name:'x'}],speak:()=>{},cancel:vi.fn(),addEventListener:vi.fn(),removeEventListener:vi.fn()},configurable:true});
+  (window as any).SpeechSynthesisUtterance = class { lang='';voice:any=null;rate=1;onend:any=null;onerror:any=null;constructor(public text:string){} };
+  render(<App />);
+  fireEvent.click(screen.getByRole('button',{name:'Start a conversation'})); await act(async()=>{});
+  fireEvent.click(screen.getByText('Borrower agrees')); fireEvent.click(screen.getByText('Lender agrees')); fireEvent.click(screen.getByText('Done talking →'));
+  fireEvent.click(screen.getByText('Type instead'));
+  const input = screen.getByLabelText('Type response');
+  const say=async(t:string)=>{ fireEvent.change(input,{target:{value:t}}); fireEvent.click(screen.getByText('Send')); await act(async()=>{}); };
+  await say('Ram lent Krishna 10000 rupees, 2 percent monthly simple interest, for 6 months');
+  await say('Ram is lending the money'); fireEvent.click(screen.getByText('Done talking →')); await act(async()=>{}); 
+  await say('Krishna'); await say('I have received the money in full'); await act(async()=>{await new Promise(r=>setTimeout(r,300));}); 
+  expect(screen.queryByText('Fix names')).not.toBeNull();
+  fireEvent.click(screen.getByText('Fix names'));
+  fireEvent.change(screen.getByLabelText(/Lender name/),{target:{value:'  Kate   Close '}});
+  fireEvent.change(screen.getByLabelText(/Borrower name/),{target:{value:'Rose'}});
+  fireEvent.click(screen.getByText('Update names')); await act(async()=>{});
+  expect(document.body.textContent).toMatch(/Kate Close\s*→\s*Rose/);
+  expect(document.body.textContent).toMatch(/Kate Close is lending Rose/);
+  fireEvent.change(screen.getByLabelText(/Borrower name/),{target:{value:'kate close'}});
+  fireEvent.click(screen.getByText('Update names')); await act(async()=>{});
+  expect(document.body.textContent).toMatch(/must be different/);
+  expect(document.body.textContent).toMatch(/Kate Close\s*→\s*Rose/);
+});

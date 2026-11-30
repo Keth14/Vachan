@@ -17,6 +17,7 @@ import {
 import {
   conversationReducer,
   createInitialState,
+  normalizeAndValidateName,
 } from '../../engines/conversation/reducer';
 import { sealReviewedAgreement } from '../../engines/conversation/sealing';
 import { calculateFinance } from '../../engines/finance/finance';
@@ -340,6 +341,34 @@ export const VoiceConversationFlow: React.FC<Props> = ({
     }
   })();
 
+  // Speech recognition can mishear names, and names go into the signed record: allow a typed fix.
+  const applyNameCorrection = (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const form = e.currentTarget;
+    const lender = normalizeAndValidateName(String((form.elements.namedItem('lenderName') as HTMLInputElement).value));
+    const borrower = normalizeAndValidateName(String((form.elements.namedItem('borrowerName') as HTMLInputElement).value));
+    if (!lender.valid || !borrower.valid) {
+      setErrorMsg(isHiRef.current ? 'नाम 1 से 40 अक्षरों का होना चाहिए।' : 'Each name must be 1 to 40 characters.');
+      return;
+    }
+    if (lender.normalized.toLowerCase() === borrower.normalized.toLowerCase()) {
+      setErrorMsg(isHiRef.current ? 'दोनों के नाम अलग होने चाहिए।' : 'The two names must be different.');
+      return;
+    }
+    const cur = understandingRef.current;
+    const nextU = { ...cur, parties: { ...cur.parties, lenderName: lender.normalized, borrowerName: borrower.normalized } };
+    understandingRef.current = nextU;
+    setUnderstanding(nextU);
+    borrowerConfAtRef.current = null;
+    setBorrowerConfAt(null);
+    borrowerConfirmationTextRef.current = undefined;
+    answersRef.current = [];
+    compResultRef.current = 'skipped';
+    setComprehensionResult('skipped');
+    setComprehensionAttempts(0);
+    setErrorMsg(null);
+    advanceAfterUnderstanding(nextU); // re-reads the summary aloud with the corrected names
+  };
   const askForCorrection = () => {
     borrowerConfAtRef.current=null;
     setBorrowerConfAt(null);
@@ -1255,6 +1284,14 @@ export const VoiceConversationFlow: React.FC<Props> = ({
             </button>
             {interpreterMode !== 'basic' && <button type="button" className="vachan-secondary-btn" disabled={orbState==='thinking'} onClick={handleBorrowerHandoffTap}>{isHi?'वापसी की रकम की जाँच करें':'Check the repayment amount'}</button>}
             <button type="button" className="vachan-secondary-btn" disabled={orbState==='thinking'} onClick={askForCorrection}>{isHi?'कुछ गलत है':'Something is wrong'}</button>
+            <details className="vachan-name-fix">
+              <summary>{isHi ? 'नाम ठीक करें' : 'Fix names'}</summary>
+              <form onSubmit={applyNameCorrection} key={`${computedSummary.lenderName}|${computedSummary.borrowerName}`}>
+                <label className="vachan-field-label"><span>{isHi ? 'देने वाले का नाम' : 'Lender name'}</span><input className="vachan-input" name="lenderName" type="text" maxLength={80} defaultValue={computedSummary.lenderName} autoComplete="off" /></label>
+                <label className="vachan-field-label"><span>{isHi ? 'लेने वाले का नाम' : 'Borrower name'}</span><input className="vachan-input" name="borrowerName" type="text" maxLength={80} defaultValue={computedSummary.borrowerName} autoComplete="off" /></label>
+                <button type="submit" className="vachan-secondary-btn">{isHi ? 'नाम बदलें' : 'Update names'}</button>
+              </form>
+            </details>
           </div>
         )}
 
