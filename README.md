@@ -220,3 +220,7 @@ On a sufficiently capable desktop, run `docker compose up --build -d --wait`. Th
 ### Exact short-term fixed repayment
 
 Voice conversation agreements can record exact day-based repayment periods for fixed-total or zero-interest arrangements (for example, one week = seven days). Version 0.3 records bind `durationDays` to both confirmations and the signature; `durationMonths: 0` is a reserved compatibility sentinel, not an approximate month count. Existing 0.1 and 0.2 records remain verifiable. Interest calculated from a percentage still requires whole months; unsupported conditions must not be silently altered. The model-backed flow preserves prior provisional details when a clarification response omits them, and asks about conflicts rather than silently replacing them.
+
+### Short confirmation journey
+
+In model-backed mode the spoken readback asks the borrower to confirm directly. The lender then receives a separate complete readback and confirms. Neither silence nor the model can confirm; the borrower may optionally check their repayment understanding before agreeing. If the check is not performed, the record reports it as skipped, not as proof of understanding. The basic and manual flows retain their existing step-by-step controls.

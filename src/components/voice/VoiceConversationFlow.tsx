@@ -134,7 +134,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
     step: s === 'START' ? 'CONSENT' : s === 'LISTEN' ? 'COLLECT' : (s as any),
     reviewRevision: 0,
     role:
-      s === 'COMPREHENSION' || s === 'CONFIRM_BORROWER'
+      s === 'COMPREHENSION' || s === 'CONFIRM_BORROWER' || (s === 'REVIEW' && modeRef.current !== 'basic')
         ? 'borrower'
         : s === 'CONFIRM_LENDER'
           ? 'lender'
@@ -328,6 +328,13 @@ export const VoiceConversationFlow: React.FC<Props> = ({
   })();
 
   const askForCorrection = () => {
+    borrowerConfAtRef.current=null;
+    setBorrowerConfAt(null);
+    borrowerConfirmationTextRef.current=undefined;
+    answersRef.current=[];
+    compResultRef.current='skipped';
+    setComprehensionResult('skipped');
+    setComprehensionAttempts(0);
     correctionRef.current = true;
     setStage('CLARIFY');
     const msg=isHiRef.current?'कौन सी बात गलत है? सही बात बताइए।':'Which part is wrong? Please tell me the correct detail.';
@@ -387,7 +394,18 @@ export const VoiceConversationFlow: React.FC<Props> = ({
         disbursementStatus: nextU.disbursementStatus!,
       });
       setStage('REVIEW');
-      speakPromptAndListen(summary, 'REVIEW', true, false);
+      if (modeRef.current === 'basic') {
+        speakPromptAndListen(summary, 'REVIEW', true, false);
+      } else {
+        // The review is the borrower's first explicit confirmation, not a
+        // preliminary approval followed by a separate identity screen.
+        const lang = isHiRef.current ? 'hi' : 'en';
+        const terms = summary.replace(/(?:Is this information correct\?|क्या यह सारी जानकारी सही है\?)$/u, '').trim();
+        const prompt = lang === 'hi'
+          ? `फ़ोन ${nextU.parties.borrowerName} को दें। ${terms} ${nextU.parties.borrowerName}, क्या आप सहमत हैं? हाँ या नहीं बोलें।`
+          : `Pass the phone to ${nextU.parties.borrowerName}. ${terms} ${nextU.parties.borrowerName}, do you agree? Say yes or no.`;
+        speakPromptAndListen(prompt, 'REVIEW', true, false);
+      }
       } catch {
         const next = { ...nextU, repaymentUnresolved: true };
         understandingRef.current = next;
@@ -491,6 +509,37 @@ export const VoiceConversationFlow: React.FC<Props> = ({
     } else {
       setErrorMsg(sealed.error);
     }
+  };
+
+  const acceptBorrower = (via: 'voice' | 'tap' | 'typed', text?: string) => {
+    const u = understandingRef.current;
+    if (!u.parties.borrowerName || !u.parties.lenderName || getNextClarificationQuestion(u,isHiRef.current?'hi':'en') || u.semanticIssue || u.lastError) return;
+    const at = new Date().toISOString();
+    borrowerConfAtRef.current = at;
+    borrowerConfViaRef.current = via;
+    setBorrowerConfAt(at);
+    setBorrowerConfVia(via);
+    borrowerConfirmationTextRef.current = text;
+    if (modeRef.current === 'basic') {
+      setStage('HANDOFF_LENDER');
+      speakPromptAndListen(isHiRef.current ? `अब फ़ोन ${u.parties.lenderName} को दें।` : `Please pass the phone to ${u.parties.lenderName}.`, 'HANDOFF_LENDER', false);
+      return;
+    }
+    const fin = calculateFinance({
+      principalPaise:u.terms.principalPaise!,fixedRepaymentPaise:u.terms.fixedRepaymentPaise,
+      rateBps:u.terms.rateBps!,ratePeriod:u.terms.ratePeriod!,method:u.terms.method!,
+      durationMonths:u.terms.durationMonths!,durationDays:u.terms.durationDays,
+    });
+    const terms = buildSpokenAgreementSummary({
+      lang:isHiRef.current?'hi':'en',lenderName:u.parties.lenderName,borrowerName:u.parties.borrowerName,
+      principalPaise:u.terms.principalPaise!,totalPaise:fin.totalPaise,fixedRepaymentPaise:u.terms.fixedRepaymentPaise,
+      rateBps:u.terms.rateBps!,ratePeriod:u.terms.ratePeriod!,method:u.terms.method!,
+      durationMonths:u.terms.durationMonths!,durationDays:u.terms.durationDays,disbursementStatus:u.disbursementStatus!,
+    }).replace(/(?:Is this information correct\?|क्या यह सारी जानकारी सही है\?)$/u,'').trim();
+    setStage('CONFIRM_LENDER');
+    speakPromptAndListen(isHiRef.current
+      ? `अब फ़ोन ${u.parties.lenderName} को दें। ${terms} ${u.parties.lenderName}, क्या आप सहमत हैं? हाँ या नहीं बोलें।`
+      : `Pass the phone to ${u.parties.lenderName}. ${terms} ${u.parties.lenderName}, do you agree? Say yes or no.`, 'CONFIRM_LENDER', true, false);
   };
 
   // Every model call uses the full discussion, including the actual preceding
@@ -612,6 +661,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
     if (curStage === 'REVIEW') {
       const consent = interpretConsent(text);
       if (consent.intent === 'yes') {
+        if (modeRef.current !== 'basic') {acceptBorrower(via,text);return;}
         setStage('HANDOFF_BORROWER');
         const msg = isHiRef.current
           ? `अब फ़ोन ${understandingRef.current.parties.borrowerName} को दें।`
@@ -696,15 +746,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
     if (curStage === 'CONFIRM_BORROWER') {
       const consent = interpretConsent(text);
       if (consent.intent === 'yes') {
-        const at = new Date().toISOString();
-        setBorrowerConfAt(at);
-        setBorrowerConfVia(via);
-        borrowerConfirmationTextRef.current = text;
-        setStage('HANDOFF_LENDER');
-        const msg = isHiRef.current
-          ? `अब फ़ोन ${understandingRef.current.parties.lenderName} को दें।`
-          : `Please pass the phone to ${understandingRef.current.parties.lenderName}.`;
-        speakPromptAndListen(msg, 'HANDOFF_LENDER', false);
+        acceptBorrower(via,text);
       } else if (consent.intent === 'no') {
         setRejectionSource('borrower');
         setStage('REJECTED');
@@ -1079,6 +1121,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
               className="vachan-primary-btn"
               disabled={orbState === 'thinking'}
               onClick={() => {
+                if (modeRef.current !== 'basic') {acceptBorrower('tap');return;}
                 setStage('HANDOFF_BORROWER');
                 const msg = isHi
                   ? `अब फ़ोन ${computedSummary.borrowerName} को दें।`
@@ -1086,8 +1129,9 @@ export const VoiceConversationFlow: React.FC<Props> = ({
                 speakPromptAndListen(msg, 'HANDOFF_BORROWER', false);
               }}
             >
-              {isHi ? 'हाँ, सही है →' : 'Yes, correct →'}
+              {interpreterMode === 'basic' ? (isHi ? 'हाँ, सही है →' : 'Yes, correct →') : (isHi ? `मैं ${computedSummary.borrowerName} हूँ — सहमत हूँ` : `I am ${computedSummary.borrowerName} — I agree`)}
             </button>
+            {interpreterMode !== 'basic' && <button type="button" className="vachan-secondary-btn" disabled={orbState==='thinking'} onClick={handleBorrowerHandoffTap}>{isHi?'वापसी की रकम की जाँच करें':'Check repayment understanding'}</button>}
             <button type="button" className="vachan-secondary-btn" disabled={orbState==='thinking'} onClick={askForCorrection}>{isHi?'कुछ गलत है':'Something is wrong'}</button>
           </div>
         )}
@@ -1125,14 +1169,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
               className="vachan-primary-btn"
               disabled={orbState === 'thinking'}
               onClick={() => {
-                setBorrowerConfAt(new Date().toISOString());
-                setBorrowerConfVia('tap');
-                borrowerConfirmationTextRef.current = undefined;
-                setStage('HANDOFF_LENDER');
-                const msg = isHi
-                  ? `अब फ़ोन ${understanding.parties.lenderName} को दें।`
-                  : `Please pass the phone to ${understanding.parties.lenderName}.`;
-                speakPromptAndListen(msg, 'HANDOFF_LENDER', false);
+                acceptBorrower('tap');
               }}
             >
               {isHi ? 'सहमत हूँ' : 'Agree'}
@@ -1175,7 +1212,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
                 );
               }}
             >
-              {isHi ? 'सहमत हूँ' : 'Agree'}
+              {interpreterMode === 'basic' ? (isHi ? 'सहमत हूँ' : 'Agree') : (isHi ? `मैं ${understanding.parties.lenderName} हूँ — सहमत हूँ` : `I am ${understanding.parties.lenderName} — I agree`)}
             </button>
             <button
               type="button"

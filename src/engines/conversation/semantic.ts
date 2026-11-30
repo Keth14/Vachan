@@ -150,11 +150,17 @@ export async function interpretDiscussion(turns: DiscussionTurn[], language: 'en
  */
 export function applyDirectAnswer(u: ConversationUnderstanding, target: UnderstandingTarget | undefined, text: string): ConversationUnderstanding | null {
   if (u.semanticIssue || u.pendingConflict || u.parties.roleConflict || u.lastError) return null;
-  const clean = text.trim().replace(/[.!?।]+$/u,'').trim();
+  let clean = text.trim().replace(/[.!?।]+$/u,'').trim();
   const next = { ...u, segments: [...u.segments,text], parties: {...u.parties}, terms: {...u.terms} };
   if (target === 'parties' || target === 'parties_lender' || target === 'parties_borrower') {
     // The app asks one role at a time in AI mode. A bare name is safe only as an answer to that question.
     const field = target === 'parties_borrower' ? 'borrowerName' : 'lenderName';
+    // Whisper sometimes duplicates a short answer: 'Spade. Spade.'
+    // Collapse only exact repetitions, never choose between different names.
+    const repeated=clean.split(/[.,!?।]+/u).map(x=>x.trim()).filter(Boolean);
+    if(repeated.length>1 && repeated.every(x=>x.toLocaleLowerCase()===repeated[0].toLocaleLowerCase()))clean=repeated[0];
+    const self=clean.match(/^(?:my name is|i am|i'm|मेरा नाम)\s+(.+?)(?:\s+है)?$/iu);
+    if(self)clean=self[1].trim();
     if (next.parties[field] || !/^[\p{L}\p{M}]+(?:[ '-][\p{L}\p{M}]+){0,1}$/u.test(clean) || /^(?:yes|no|okay|ok|sure|right|haan|han|nahi|nahin|हाँ|हां|नहीं|ठीक|पता नहीं|unknown|don't know|not sure)$/iu.test(clean)) return null;
     const p = extractPartiesFromUtterance(clean,field === 'lenderName' ? 'parties_lender' : 'parties_borrower');
     const name = p[field];
