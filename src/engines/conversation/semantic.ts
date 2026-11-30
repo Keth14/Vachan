@@ -255,7 +255,7 @@ export function tryPlainFixedExchange(turns: DiscussionTurn[], confirmedIndianRu
   const money='(₹?\\s*\\d+(?:,\\d{2,3})*(?:\\.\\d{1,2})?)(?:\\s+rupees?)?';
   const period='((?:a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\\d+)\\s+(?:days?|weeks?|months?))';
   const introduction="(?:(?:fine|okay|ok),?\\s+)?i\\s+(?:will|can)\\s+(?:lend|give)\\s+you\\s+";
-  const direct=new RegExp("^"+introduction+money+"\\s+(?:and|then)\\s+you\\s+(?:will\\s+)?(?:return|repay|pay\\s+back)\\s+(?:me\\s+)?"+money+"\\s+(?:in|after)\\s+"+period+"[.!?]?$","iu");
+  const direct=new RegExp("^"+introduction+money+"(?:\\s+(?:and|then)\\s+|\\s*[.!;,]\\s*)you\\s+(?:will\\s+)?(?:return|repay|pay\\s+back)\\s+(?:me\\s+)?(?:back\\s+)?"+money+"\\s+(?:in|after)\\s+"+period+"[.!]?$","iu");
   const exchange=new RegExp("^"+introduction+money+"\\s*[,;]?\\s+but\\s+i\\s+want\\s+"+money+"\\s+(?:in return|when you return)[.!]\\s*(?:okay|ok|fine)[,.]?\\s+i\\s+(?:will|'ll)\\s+(?:return|give(?:\\s+you)?(?:\\s+back)?|pay\\s+back)\\s+(?:you\\s+)?(?:(₹?\\s*\\d+(?:,\\d{2,3})*(?:\\.\\d{1,2})?)(?:\\s+rupees?)?|your ask)\\s+(?:in|after)\\s+"+period+"[.!?]?$","iu");
   // A common recognizer output omits punctuation and renders "in return"
   // as "and return". A calendar-relative deadline is deliberately left open.
