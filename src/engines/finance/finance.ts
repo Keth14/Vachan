@@ -32,6 +32,8 @@ export interface FinanceInput {
   ratePeriod: RatePeriod;
   method: InterestMethod;
   durationMonths: number;
+  /** Exact day-based duration; legacy durationMonths must be 0. Only zero-rate/fixed totals. */
+  durationDays?: number;
 }
 
 export interface FinanceResult {
@@ -75,7 +77,11 @@ export function validateFinanceInput(input: FinanceInput): void {
     );
   }
 
-  if (
+  if (input.durationDays !== undefined) {
+    if (!Number.isSafeInteger(input.durationDays) || input.durationDays < 1 || input.durationDays > 3650 || durationMonths !== 0 || rateBps !== 0 || ratePeriod !== 'none' || method !== 'none') {
+      throw new FinanceValidationError('Day-based repayment requires 1–3650 exact days, zero separate rate and no month duration.');
+    }
+  } else if (
     typeof durationMonths !== 'number' ||
     !Number.isSafeInteger(durationMonths) ||
     durationMonths < MIN_DURATION_MONTHS ||

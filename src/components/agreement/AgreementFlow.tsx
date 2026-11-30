@@ -213,10 +213,10 @@ export const AgreementFlow: React.FC<Props> = ({
       case 'REVIEW':
         if (!snap) return '';
         return isHi
-          ? `समीक्षा: मूल रकम ${amountToWords(snap.terms.principalPaise, 'hi')}, अंक ${digitsSpoken(snap.terms.principalPaise)}। कुल वापसी ${amountToWords(snap.computed.totalPaise, 'hi')}, अंक ${digitsSpoken(snap.computed.totalPaise)}। ${appA.durationStart(snap.terms.durationMonths, snap.parties.borrower.name)} ${appA.disbursementStatus(snap.disbursement.status)}`
-          : `Review: Principal ${amountToWords(snap.terms.principalPaise, 'en')}, digits ${digitsSpoken(snap.terms.principalPaise)}. Total repayment ${amountToWords(snap.computed.totalPaise, 'en')}, digits ${digitsSpoken(snap.computed.totalPaise)}. ${appA.durationStart(snap.terms.durationMonths, snap.parties.borrower.name)} ${appA.disbursementStatus(snap.disbursement.status)}`;
+          ? `समीक्षा: मूल रकम ${amountToWords(snap.terms.principalPaise, 'hi')}, अंक ${digitsSpoken(snap.terms.principalPaise)}। कुल वापसी ${amountToWords(snap.computed.totalPaise, 'hi')}, अंक ${digitsSpoken(snap.computed.totalPaise)}। ${appA.durationStart(snap.terms.durationMonths, snap.parties.borrower.name, snap.terms.durationDays)} ${appA.disbursementStatus(snap.disbursement.status)}`
+          : `Review: Principal ${amountToWords(snap.terms.principalPaise, 'en')}, digits ${digitsSpoken(snap.terms.principalPaise)}. Total repayment ${amountToWords(snap.computed.totalPaise, 'en')}, digits ${digitsSpoken(snap.computed.totalPaise)}. ${appA.durationStart(snap.terms.durationMonths, snap.parties.borrower.name, snap.terms.durationDays)} ${appA.disbursementStatus(snap.disbursement.status)}`;
       case 'COMPREHENSION':
-        return snap ? appA.comprehension(snap.terms.durationMonths) : '';
+        return snap ? appA.comprehension(snap.terms.durationMonths, snap.terms.durationDays) : '';
       case 'CONFIRM_BORROWER':
       case 'CONFIRM_LENDER': {
         if (!snap) return '';
@@ -241,6 +241,7 @@ export const AgreementFlow: React.FC<Props> = ({
           method: methodText,
           total: `${formatINR(snap.computed.totalPaise)} (${digitsSpoken(snap.computed.totalPaise)})`,
           n: snap.terms.durationMonths,
+          days: snap.terms.durationDays,
           borrower: snap.parties.borrower.name,
           disbursementStatus: snap.disbursement.status,
         };

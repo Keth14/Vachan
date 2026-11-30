@@ -156,6 +156,7 @@ function buildReviewSnapshot(
       ratePeriod: terms.ratePeriod,
       method: terms.method,
       durationMonths: terms.durationMonths,
+      ...(terms.durationDays !== undefined ? { durationDays: terms.durationDays } : {}),
     });
 
     const parties = {
@@ -169,6 +170,7 @@ function buildReviewSnapshot(
       ratePeriod: terms.ratePeriod,
       method: terms.method,
       durationMonths: terms.durationMonths,
+      ...(terms.durationDays !== undefined ? { durationDays: terms.durationDays } : {}),
       durationStartsOn: 'money_received' as const,
       repayment: 'single_payment_at_end' as const,
     };
@@ -276,6 +278,7 @@ function applyStructuredFieldValue(
       return { ok: false, error: 'Duration must be a whole number of months between 1 and 120' };
     }
     updated.durationMonths = value;
+    delete updated.durationDays;
     return { ok: true, updated };
   }
 

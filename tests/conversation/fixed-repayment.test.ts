@@ -5,6 +5,8 @@ import { createInitialState, conversationReducer } from '../../src/engines/conve
 import { sealReviewedAgreement } from '../../src/engines/conversation/sealing';
 import { verifyPackage } from '../../src/engines/trust/verify';
 import { readRepayment } from '../../src/engines/conversation/repayment';
+import { repaymentDuration } from '../../src/engines/conversation/formatting';
+import { buildSpokenAgreementSummary } from '../../src/engines/conversation/understanding';
 import { AgreementRecordSchema } from '../../src/engines/trust/schema';
 import { DraftSchema } from '../../src/engines/draft/draft';
 import fixtures from '../fixtures/crypto-fixtures.json';
@@ -102,5 +104,42 @@ describe('Fixed repayment safety boundaries', () => {
     const draft = { schema: 'vachan.draft.v1', savedAtMs: 1000, step: 'REVIEW', language: 'en-IN', inputMode: 'voice', mode: 'live', parties, disbursementStatus: 'received_in_full', acceptedTerms: { principalPaise: 200000, fixedRepaymentPaise: 220000, rateBps: 0, ratePeriod: 'none', method: 'none', durationMonths: 6 } };
     expect(DraftSchema.safeParse(draft).success).toBe(true);
     expect(DraftSchema.safeParse({ ...draft, acceptedTerms: { ...draft.acceptedTerms, fixedRepaymentPaise: 190000 } }).success).toBe(false);
+  });
+});
+
+describe('Exact day-based fixed repayments (version 0.3)',()=>{
+  const terms={principalPaise:250000,fixedRepaymentPaise:300000,rateBps:0,ratePeriod:'none',method:'none',durationMonths:0,durationDays:7} as const;
+  it('computes and seals a seven-day loan without treating it as a month',()=>{
+    expect(calculateFinance(terms).totalPaise).toBe(300000);
+    expect(calculateFinance(terms).interestPaise).toBe(50000);
+    let state=createInitialState('en-IN','live');
+    const dispatch=(action:ConversationAction)=>{state=conversationReducer(state,action);};
+    dispatch({type:'START_RECOVERY_CONSENT',parties,acceptedTerms:terms,disbursementStatus:'received_in_full',language:'en-IN',inputMode:'voice'});
+    dispatch({type:'CONSENT_BORROWER'});dispatch({type:'CONSENT_LENDER'});dispatch({type:'PROCEED_FROM_CONSENT',inputMode:'voice'});
+    expect(state.step).toBe('REVIEW');
+    expect(state.reviewSnapshot?.terms.durationDays).toBe(7);
+    const revision=state.reviewRevision;
+    dispatch({type:'PROCEED_TO_BORROWER_HANDOFF',revision});dispatch({type:'CONFIRM_BORROWER_HANDOFF',revision});
+    dispatch({type:'SUBMIT_COMPREHENSION',revision,answerPaise:300000});
+    dispatch({type:'SUBMIT_BORROWER_CONFIRMATION',revision,decision:'utterance',text:'yes',via:'voice',at});
+    dispatch({type:'CONFIRM_LENDER_HANDOFF',revision});dispatch({type:'SUBMIT_LENDER_CONFIRMATION',revision,decision:'utterance',text:'yes',via:'voice',at});
+    dispatch({type:'BEGIN_SEALING',revision,agreementId:id});
+    const result=sealReviewedAgreement(state,id,at);
+    if(!result.ok)throw new Error(result.error);
+    expect(result.pkg.record.schema).toBe('vachan.agreement/0.3');
+    expect(result.pkg.record.terms.durationDays).toBe(7);
+    expect(verifyPackage(JSON.stringify(result.pkg)).valid).toBe(true);
+    const copy=structuredClone(result.pkg);copy.record.terms.durationDays=8;
+    expect(verifyPackage(JSON.stringify(copy)).valid).toBe(false);
+    expect(AgreementRecordSchema.safeParse({...result.pkg.record,schema:'vachan.agreement/0.2'}).success).toBe(false);
+    expect(repaymentDuration(0,7,'en')).toBe('7 days');
+    expect(repaymentDuration(0,7,'hi')).toBe('7 दिन');
+    expect(buildSpokenAgreementSummary({...terms,lang:'en',lenderName:'Ram',borrowerName:'Krishna',totalPaise:300000,disbursementStatus:'received_in_full'})).toContain('after 7 days');
+  });
+  it('rejects fractional, negative, mixed-unit and rate-based day terms',()=>{
+    for(const durationDays of [0,1.5,-1,3651])expect(()=>calculateFinance({...terms,durationDays})).toThrow();
+    expect(()=>calculateFinance({...terms,durationMonths:1})).toThrow();
+    expect(()=>calculateFinance({...terms,durationDays:undefined})).toThrow();
+    expect(()=>calculateFinance({...terms,rateBps:200,ratePeriod:'month',method:'simple'})).toThrow();
   });
 });

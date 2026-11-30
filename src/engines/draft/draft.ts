@@ -20,10 +20,14 @@ const DraftTermsSchema = z
     rateBps: z.number().int().min(0).max(10000).optional(),
     ratePeriod: z.enum(['month', 'year', 'none']).optional(),
     method: z.enum(['simple', 'compound_monthly', 'none']).optional(),
-    durationMonths: z.number().int().min(1).max(120).optional(),
+    durationMonths: z.number().int().min(0).max(120).optional(),
+    durationDays: z.number().int().min(1).max(3650).optional(),
   })
   .strict()
   .superRefine((t, ctx) => {
+    if (t.durationDays !== undefined ? (t.durationMonths !== 0 || t.rateBps !== 0 || t.ratePeriod !== 'none' || t.method !== 'none') : t.durationMonths === 0) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Invalid exact-day repayment draft' });
+    }
     if (t.fixedRepaymentPaise !== undefined && (t.principalPaise === undefined || t.fixedRepaymentPaise < t.principalPaise || t.rateBps !== 0 || t.method !== 'none' || t.ratePeriod !== 'none')) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Invalid fixed repayment draft' });
     }
@@ -171,6 +175,7 @@ export function buildDraftFromState(
       ...(state.acceptedTerms.method !== undefined
         ? { method: state.acceptedTerms.method }
         : {}),
+      ...(state.acceptedTerms.durationDays !== undefined ? { durationDays: state.acceptedTerms.durationDays } : {}),
       ...(state.acceptedTerms.durationMonths !== undefined
         ? { durationMonths: state.acceptedTerms.durationMonths }
         : {}),

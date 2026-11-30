@@ -1,6 +1,6 @@
 import { readRepayment, readBarePrincipal } from './repayment';
 import { extractTerms, detectContradictions } from '../language';
-import { formatINR, amountToWords } from './formatting';
+import { formatINR, amountToWords, repaymentDuration } from './formatting';
 import { normalizeAndValidateName } from './reducer';
 import type {
   ClarifyField,
@@ -617,6 +617,7 @@ export function buildSpokenAgreementSummary(params: {
   ratePeriod: 'month' | 'year' | 'none';
   method: 'simple' | 'compound_monthly' | 'none';
   durationMonths: number;
+  durationDays?: number;
   disbursementStatus: DisbursementStatus;
 }): string {
   const {
@@ -641,7 +642,7 @@ export function buildSpokenAgreementSummary(params: {
       disbursementStatus === 'received_in_full'
         ? `${borrowerName} को पूरा पैसा मिल चुका है।`
         : `${borrowerName} को पैसा अभी मिलना बाकी है।`;
-    return `${lenderName}, ${borrowerName} को ${amountToWords(principalPaise, 'hi')} दे रहे हैं। ${borrowerName} ${durationMonths} महीने बाद कुल ${amountToWords(totalPaise, 'hi')} लौटाएँगे। ${interestLine} ${disbLine} वापसी की अवधि पूरा पैसा मिलने के बाद शुरू होती है। क्या यह सारी जानकारी सही है?`;
+    return `${lenderName}, ${borrowerName} को ${amountToWords(principalPaise, 'hi')} दे रहे हैं। ${borrowerName} ${repaymentDuration(durationMonths, params.durationDays, 'hi')} बाद कुल ${amountToWords(totalPaise, 'hi')} लौटाएँगे। ${interestLine} ${disbLine} वापसी की अवधि पूरा पैसा मिलने के बाद शुरू होती है। क्या यह सारी जानकारी सही है?`;
   }
 
   const interestLine =
@@ -652,5 +653,5 @@ export function buildSpokenAgreementSummary(params: {
     disbursementStatus === 'received_in_full'
       ? `${borrowerName} has already received the money in full.`
       : `${borrowerName} has not yet received the money.`;
-  return `${lenderName} is lending ${borrowerName} ${amountToWords(principalPaise, 'en')}. ${borrowerName} will return ${amountToWords(totalPaise, 'en')} after ${durationMonths} months. ${interestLine} ${disbLine} The repayment period starts when the full amount is received. Is this information correct?`;
+  return `${lenderName} is lending ${borrowerName} ${amountToWords(principalPaise, 'en')}. ${borrowerName} will return ${amountToWords(totalPaise, 'en')} after ${repaymentDuration(durationMonths, params.durationDays, 'en')}. ${interestLine} ${disbLine} The repayment period starts when the full amount is received. Is this information correct?`;
 }

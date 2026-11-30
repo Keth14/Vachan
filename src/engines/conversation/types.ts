@@ -37,6 +37,7 @@ export interface DraftTerms {
   ratePeriod?: RatePeriod;
   method?: InterestMethod;
   durationMonths?: number;
+  durationDays?: number;
 }
 
 export interface ConfirmationRecord {
@@ -59,6 +60,7 @@ export interface ReviewSnapshot {
     ratePeriod: RatePeriod;
     method: InterestMethod;
     durationMonths: number;
+    durationDays?: number;
     durationStartsOn: 'money_received';
     repayment: 'single_payment_at_end';
   };

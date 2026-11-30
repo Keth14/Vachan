@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { decodeProposal, getInterpreterMode, interpretDiscussion, applyDirectAnswer, type DiscussionTurn } from '../../src/engines/conversation/semantic';
+import { decodeProposal, getInterpreterMode, interpretDiscussion, applyDirectAnswer, retainClarifiedFacts, type DiscussionTurn } from '../../src/engines/conversation/semantic';
 import { getNextClarificationQuestion } from '../../src/engines/conversation/understanding';
 import { calculateFinance } from '../../src/engines/finance/finance';
 
@@ -118,4 +118,48 @@ it('keeps names and duration while resolving an ambiguous repayment from real sp
   expect(resolved.terms.durationMonths).toBe(6);
   expect(getNextClarificationQuestion(resolved,'en')).toBeNull();
   expect(calculateFinance(resolved.terms as Parameters<typeof calculateFinance>[0]).totalPaise).toBe(220000);
+});
+
+describe('Regression from the November 30 real-user recording',()=>{
+  const discussion=[{text:"No, I will lend you 2,500 rupees and you return me back 3,000 Okay, I'll return back 3,000 in a week"}];
+  it('recovers the explicit principal, repeated fixed repayment and exact week even when the model omitted them',()=>{
+    let u=decodeProposal({},discussion);
+    expect(u.terms).toMatchObject({principalPaise:250000,fixedRepaymentPaise:300000,rateBps:0,durationMonths:0,durationDays:7});
+    expect(getNextClarificationQuestion(u,'en')?.target).toBe('parties');
+    u=applyDirectAnswer(u,'parties','Philip')!;
+    u=applyDirectAnswer(u,'parties_borrower','Kiran')!;
+    expect(getNextClarificationQuestion(u,'en')?.target).toBe('disbursement');
+    u=applyDirectAnswer(u,'disbursement','yes')!;
+    expect(getNextClarificationQuestion(u,'en')).toBeNull();
+    expect(calculateFinance(u.terms as Parameters<typeof calculateFinance>[0]).totalPaise).toBe(300000);
+  });
+  it('does not drop previously clarified names or financial terms when another extraction omits them',()=>{
+    let u=decodeProposal({},discussion);
+    u=applyDirectAnswer(u,'parties','Philip')!;
+    u=applyDirectAnswer(u,'parties_borrower','Kiran')!;
+    const after=retainClarifiedFacts(u,decodeProposal({},[{text:'2,500, what the fuck'}]));
+    expect(after.parties).toMatchObject({lenderName:'Philip',borrowerName:'Kiran'});
+    expect(after.terms).toEqual(u.terms);
+    expect(getNextClarificationQuestion(after,'en')?.target).toBe('disbursement');
+  });
+  it('does not infer alternative or negated amounts',()=>{
+    for(const text of ['I will lend you 2500 or 3500.','I will not lend you 2500.','If I lend you 2500, you return 3000.']){
+      expect(decodeProposal({},[{text}]).terms.principalPaise).toBeUndefined();
+    }
+  });
+  it('accepts exact days or weeks from direct duration answers, not approximate months',()=>{
+    const u=decodeProposal({},[{text:'I will lend you 2500 and you will return 3000'}]);
+    expect(applyDirectAnswer(u,'durationMonths','one week')?.terms.durationDays).toBe(7);
+    expect(applyDirectAnswer(u,'durationMonths','2 weeks')?.terms.durationDays).toBe(14);
+    expect(applyDirectAnswer(u,'durationMonths','एक हफ्ते में')?.terms.durationDays).toBe(7);
+    expect(applyDirectAnswer(u,'durationMonths','3 days')?.terms.durationDays).toBe(3);
+    expect(applyDirectAnswer(u,'durationMonths','next week')).toBeNull();
+    expect(applyDirectAnswer(u,'durationMonths','a few days')).toBeNull();
+  });
+  it('forces an explicit resolution of incompatible principal or participant facts',()=>{
+    const previous=decodeProposal({},discussion);
+    const after=retainClarifiedFacts(previous,decodeProposal({principalRupees:{value:'2600',quote:'2600'}},[{text:'2600'}]));
+    expect(after.pendingConflict).toMatchObject({field:'principalPaise',existingValue:250000,proposedValue:260000});
+    expect(after.terms.principalPaise).toBe(250000);
+  });
 });

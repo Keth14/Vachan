@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { verifyPackage, type VerifyResult, type VerifyErrorCode } from '../engines/trust/verify';
 import type { ExportPackage } from '../engines/trust/schema';
-import { formatINR, amountToWords } from '../engines/conversation/formatting';
+import { formatINR, amountToWords, repaymentDuration } from '../engines/conversation/formatting';
 import { getAppendixAStrings } from '../engines/conversation/strings';
 import { TamperDemoPanel } from './TamperDemoPanel';
 
@@ -225,7 +225,7 @@ export const VerifyScreen: React.FC<Props> = ({ language, initialPackage, onBack
               </div>
               <div className="vachan-review-row">
                 <dt>{isHi ? 'अवधि' : 'Duration'}</dt>
-                <dd>{validDetails.record.terms.durationMonths} {isHi ? 'महीने' : 'months'}</dd>
+                <dd>{repaymentDuration(validDetails.record.terms.durationMonths, validDetails.record.terms.durationDays, language)}</dd>
               </div>
               <div className="vachan-review-row">
                 <dt>{isHi ? 'कुल लौटाई जाने वाली रकम' : 'Total repayment'}</dt>

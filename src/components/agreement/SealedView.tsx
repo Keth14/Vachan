@@ -110,7 +110,7 @@ export const SealedView: React.FC<Props> = ({
       </dl>
 
       <div className="vachan-info-box">
-        <p>{appA.durationStart(record.terms.durationMonths, record.parties.borrower.name)}</p>
+        <p>{appA.durationStart(record.terms.durationMonths, record.parties.borrower.name, record.terms.durationDays)}</p>
         <p>{record.notRecorded}</p>
         <p>{record.disclaimers.identity} {record.disclaimers.legal} {record.disclaimers.time}</p>
       </div>

@@ -1,3 +1,4 @@
+import { repaymentDuration } from './formatting';
 /**
  * Appendix A: Safety-critical strings (English reference + Hindi DRAFT)
  * Hindi strings remain marked pending native-speaker review (U8).
@@ -36,18 +37,18 @@ export function getAppendixAStrings(lang: 'hi' | 'en') {
       ? 'ब्याज सिर्फ़ मूल रकम पर लगेगा, या ब्याज पर भी ब्याज लगेगा?'
       : 'Is interest charged only on the original amount, or also on the interest?',
     askDuration: isHi ? 'कितने महीनों के लिए?' : 'For how many months?',
-    comprehension: (n: number) =>
+    comprehension: (n: number, days?: number) =>
       isHi
-        ? `अगर आप ${n} महीने बाद पैसे लौटाते हैं, तो कुल कितना पैसा लौटाना होगा?`
-        : `If you repay after ${n} months, how much in total will you return?`,
+        ? `अगर आप ${repaymentDuration(n, days, 'hi')} बाद पैसे लौटाते हैं, तो कुल कितना पैसा लौटाना होगा?`
+        : `If you repay after ${repaymentDuration(n, days, 'en')}, how much in total will you return?`,
     askDisbursement: (borrower: string) =>
       isHi
         ? `क्या ${borrower} को पूरा पैसा मिल गया है, या अभी नहीं मिला?`
         : `Has ${borrower} received the money in full, or not yet?`,
-    durationStart: (n: number, borrower: string) =>
+    durationStart: (n: number, borrower: string, days?: number) =>
       isHi
-        ? `${n} महीने उस दिन से गिने जाएँगे जिस दिन ${borrower} को पैसा मिलेगा। Vachan वह तारीख़ दर्ज नहीं करता, इसलिए कृपया उसे खुद लिख लें। अगर पैसा अभी नहीं मिला है, तो अवधि अभी शुरू नहीं हुई है।`
-        : `The ${n} months start on the day ${borrower} receives the money. Vachan does not record that date, so please note it yourselves. If the money has not been received yet, the period has not started.`,
+        ? `${repaymentDuration(n, days, 'hi')} उस दिन से गिने जाएँगे जिस दिन ${borrower} को पैसा मिलेगा। Vachan वह तारीख़ दर्ज नहीं करता, इसलिए कृपया उसे खुद लिख लें। अगर पैसा अभी नहीं मिला है, तो अवधि अभी शुरू नहीं हुई है।`
+        : `The ${repaymentDuration(n, days, 'en')} start on the day ${borrower} receives the money. Vachan does not record that date, so please note it yourselves. If the money has not been received yet, the period has not started.`,
     disbursementStatus: (status: DisbursementStatus) => {
       if (isHi) {
         return status === 'received_in_full'
@@ -65,6 +66,7 @@ export function getAppendixAStrings(lang: 'hi' | 'en') {
       method: string;
       total: string;
       n: number;
+      days?: number;
       borrower: string;
       disbursementStatus: DisbursementStatus;
     }) => {
@@ -77,12 +79,12 @@ export function getAppendixAStrings(lang: 'hi' | 'en') {
             ? 'पैसा: अभी नहीं मिला।'
             : 'Money: not yet received.';
       const startText = isHi
-        ? `${params.n} महीने उस दिन से गिने जाएँगे जिस दिन ${params.borrower} को पैसा मिलेगा। Vachan वह तारीख़ दर्ज नहीं करता, इसलिए कृपया उसे खुद लिख लें। अगर पैसा अभी नहीं मिला है, तो अवधि अभी शुरू नहीं हुई है।`
-        : `The ${params.n} months start on the day ${params.borrower} receives the money. Vachan does not record that date, so please note it yourselves. If the money has not been received yet, the period has not started.`;
+        ? `${repaymentDuration(params.n, params.days, 'hi')} उस दिन से गिने जाएँगे जिस दिन ${params.borrower} को पैसा मिलेगा। Vachan वह तारीख़ दर्ज नहीं करता, इसलिए कृपया उसे खुद लिख लें। अगर पैसा अभी नहीं मिला है, तो अवधि अभी शुरू नहीं हुई है।`
+        : `The ${repaymentDuration(params.n, params.days, 'en')} start on the day ${params.borrower} receives the money. Vachan does not record that date, so please note it yourselves. If the money has not been received yet, the period has not started.`;
       if (isHi) {
-        return `${params.name}, उधार लेने वाले के रूप में: आप ${params.principal} उधार ले रहे हैं, ब्याज ${params.rate}, ${params.method}। आप ${params.n} महीने बाद ${params.total} लौटाएँगे। ${startText} ${dsText} क्या आप इन शर्तों से सहमत हैं?`;
+        return `${params.name}, उधार लेने वाले के रूप में: आप ${params.principal} उधार ले रहे हैं, ब्याज ${params.rate}, ${params.method}। आप ${repaymentDuration(params.n, params.days, 'hi')} बाद ${params.total} लौटाएँगे। ${startText} ${dsText} क्या आप इन शर्तों से सहमत हैं?`;
       }
-      return `${params.name}, as the borrower: you borrow ${params.principal} at ${params.rate}, ${params.method}. You repay ${params.total} after ${params.n} months. ${startText} ${dsText} Do you agree to these terms?`;
+      return `${params.name}, as the borrower: you borrow ${params.principal} at ${params.rate}, ${params.method}. You repay ${params.total} after ${repaymentDuration(params.n, params.days, 'en')}. ${startText} ${dsText} Do you agree to these terms?`;
     },
     confirmLender: (params: {
       name: string;
@@ -91,6 +93,7 @@ export function getAppendixAStrings(lang: 'hi' | 'en') {
       method: string;
       total: string;
       n: number;
+      days?: number;
       borrower: string;
       disbursementStatus: DisbursementStatus;
     }) => {
@@ -103,12 +106,12 @@ export function getAppendixAStrings(lang: 'hi' | 'en') {
             ? 'पैसा: अभी नहीं मिला।'
             : 'Money: not yet received.';
       const startText = isHi
-        ? `${params.n} महीने उस दिन से गिने जाएँगे जिस दिन ${params.borrower} को पैसा मिलेगा। Vachan वह तारीख़ दर्ज नहीं करता, इसलिए कृपया उसे खुद लिख लें। अगर पैसा अभी नहीं मिला है, तो अवधि अभी शुरू नहीं हुई है।`
-        : `The ${params.n} months start on the day ${params.borrower} receives the money. Vachan does not record that date, so please note it yourselves. If the money has not been received yet, the period has not started.`;
+        ? `${repaymentDuration(params.n, params.days, 'hi')} उस दिन से गिने जाएँगे जिस दिन ${params.borrower} को पैसा मिलेगा। Vachan वह तारीख़ दर्ज नहीं करता, इसलिए कृपया उसे खुद लिख लें। अगर पैसा अभी नहीं मिला है, तो अवधि अभी शुरू नहीं हुई है।`
+        : `The ${repaymentDuration(params.n, params.days, 'en')} start on the day ${params.borrower} receives the money. Vachan does not record that date, so please note it yourselves. If the money has not been received yet, the period has not started.`;
       if (isHi) {
-        return `${params.name}, उधार देने वाले के रूप में: आप ${params.principal} उधार दे रहे हैं, ब्याज ${params.rate}, ${params.method}। आपको ${params.n} महीने बाद ${params.total} मिलेंगे। ${startText} ${dsText} क्या आप इन शर्तों से सहमत हैं?`;
+        return `${params.name}, उधार देने वाले के रूप में: आप ${params.principal} उधार दे रहे हैं, ब्याज ${params.rate}, ${params.method}। आपको ${repaymentDuration(params.n, params.days, 'hi')} बाद ${params.total} मिलेंगे। ${startText} ${dsText} क्या आप इन शर्तों से सहमत हैं?`;
       }
-      return `${params.name}, as the lender: you lend ${params.principal} at ${params.rate}, ${params.method}. You receive ${params.total} after ${params.n} months. ${startText} ${dsText} Do you agree to these terms?`;
+      return `${params.name}, as the lender: you lend ${params.principal} at ${params.rate}, ${params.method}. You receive ${params.total} after ${repaymentDuration(params.n, params.days, 'en')}. ${startText} ${dsText} Do you agree to these terms?`;
     },
     comprehensionOutcome: (result: ComprehensionResultValue) => {
       if (result === 'correct') {

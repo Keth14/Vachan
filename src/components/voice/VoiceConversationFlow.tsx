@@ -20,13 +20,13 @@ import {
 } from '../../engines/conversation/reducer';
 import { sealReviewedAgreement } from '../../engines/conversation/sealing';
 import { calculateFinance } from '../../engines/finance/finance';
-import { formatINR, exactRupeesToPaise } from '../../engines/conversation/formatting';
+import { formatINR, exactRupeesToPaise, repaymentDuration } from '../../engines/conversation/formatting';
 import { parseNumber, interpretConsent } from '../../engines/language';
 import { readRepayment } from '../../engines/conversation/repayment';
 import { generateAgreementId } from '../../engines/trust/id';
 import type { ExportPackage } from '../../engines/trust/schema';
 import { SealedView } from '../agreement/SealedView';
-import { getInterpreterStatus, interpretDiscussion, applyDirectAnswer, type DiscussionTurn, type InterpreterMode } from '../../engines/conversation/semantic';
+import { getInterpreterStatus, interpretDiscussion, applyDirectAnswer, retainClarifiedFacts, type DiscussionTurn, type InterpreterMode } from '../../engines/conversation/semantic';
 
 export type VoiceStage =
   | 'START'
@@ -312,6 +312,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
         ratePeriod: u.terms.ratePeriod,
         method: u.terms.method,
         durationMonths: u.terms.durationMonths,
+        durationDays: u.terms.durationDays,
       });
       return {
         fin,
@@ -319,6 +320,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
         borrowerName: u.parties.borrowerName,
         principalPaise: u.terms.principalPaise,
         durationMonths: u.terms.durationMonths,
+        durationDays: u.terms.durationDays,
       };
     } catch {
       return null;
@@ -332,7 +334,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
     speakPromptAndListen(msg,'CLARIFY',true);
   };
   const sameTerms=(a:ConversationUnderstanding,b:ConversationUnderstanding)=>{
-    const keys=['principalPaise','fixedRepaymentPaise','rateBps','ratePeriod','method','durationMonths'] as const;
+    const keys=['principalPaise','fixedRepaymentPaise','rateBps','ratePeriod','method','durationMonths','durationDays'] as const;
     return a.parties.lenderName===b.parties.lenderName&&a.parties.borrowerName===b.parties.borrowerName&&a.disbursementStatus===b.disbursementStatus&&keys.every(k=>a.terms[k]===b.terms[k]);
   };
 
@@ -340,7 +342,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
     if (nextU.semanticIssue) {
       setStage('CLARIFY');
       setErrorMsg(null);
-      const msg=isHiRef.current?'आपकी एक शर्त इस वचन में दर्ज नहीं हो सकती। केवल पूरे महीनों के बाद एक बार में लौटाने वाला उधार दर्ज हो सकता है। अगर यही आपका समझौता है, तो साफ़ बताइए; नहीं तो बाहर निकलें।':'One condition cannot be recorded by this version. It supports a single repayment after whole months. Do not change your agreement just for Vachan. If that is not your arrangement, exit without signing.';
+      const msg=isHiRef.current?'आपकी एक शर्त इस वचन में दर्ज नहीं हो सकती। पूरे महीनों के बाद एक भुगतान, या बिना अलग प्रतिशत ब्याज के निश्चित दिनों की अवधि दर्ज हो सकती है। अगर यही आपका समझौता है, तो साफ़ बताइए; नहीं तो बाहर निकलें।':'One condition cannot be recorded by this version. It supports a single repayment after whole months, or exact days for a fixed total or zero-interest loan. Do not change your agreement just for Vachan. If that is not your arrangement, exit without signing.';
       speakPromptAndListen(msg, 'CLARIFY', true);
       return;
     }
@@ -353,7 +355,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
     }
     if (q) {
       setStage('CLARIFY');
-      const question = modeRef.current !== 'basic' && q.target === 'parties' ? (isHiRef.current ? 'पैसा कौन दे रहा है? उनका नाम बताइए।' : 'Who is giving the money? Please tell me their name.') : modeRef.current !== 'basic' && q.target === 'disbursement' ? (isHiRef.current ? `क्या ${nextU.parties.borrowerName} को पूरा पैसा मिल चुका है?` : `Has ${nextU.parties.borrowerName} received the money in full?`) : q.text;
+      const question = modeRef.current !== 'basic' && q.target === 'parties' ? (isHiRef.current ? 'पैसा कौन दे रहा है? उनका नाम बताइए।' : 'Who is giving the money? Please tell me their name.') : modeRef.current !== 'basic' && q.target === 'disbursement' ? (isHiRef.current ? `क्या ${nextU.parties.borrowerName} को पूरा पैसा मिल चुका है?` : `Has ${nextU.parties.borrowerName} received the money in full?`) : modeRef.current !== 'basic' && q.target === 'durationMonths' && nextU.terms.rateBps===0 ? (isHiRef.current ? 'पैसा कब लौटाना है? दिन, हफ्ते या महीने बताइए।' : 'When will the money be returned? Tell me the number of days, weeks, or months.') : q.text;
       const spoken = nextU.lastError ? `${isHiRef.current ? 'मैं ठीक से समझ नहीं पाया।' : 'I did not catch that.'} ${question}` : question;
       if (nextU.lastError) {
         setErrorMsg(isHiRef.current ? 'मैं ठीक से समझ नहीं पाया।' : 'I did not catch that. Please repeat the relevant detail.');
@@ -368,6 +370,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
         ratePeriod: nextU.terms.ratePeriod!,
         method: nextU.terms.method!,
         durationMonths: nextU.terms.durationMonths!,
+        durationDays: nextU.terms.durationDays,
       });
       const summary = buildSpokenAgreementSummary({
         lang: isHiRef.current ? 'hi' : 'en',
@@ -380,6 +383,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
         ratePeriod: nextU.terms.ratePeriod!,
         method: nextU.terms.method!,
         durationMonths: nextU.terms.durationMonths!,
+        durationDays: nextU.terms.durationDays,
         disbursementStatus: nextU.disbursementStatus!,
       });
       setStage('REVIEW');
@@ -509,8 +513,9 @@ export const VoiceConversationFlow: React.FC<Props> = ({
     setInterimText('');
     setSpokenNotice(isHiRef.current ? 'आपकी बात समझ रहा हूँ…' : 'Understanding your conversation…');
     voiceCtrlRef.current?.speak(isHiRef.current?'मैं आपकी बात समझ रहा हूँ।':'I am checking what you agreed to.',langTagRef.current,speedRef.current);
-    void interpretDiscussion(snapshot, isHiRef.current ? 'hi' : 'en', controller.signal).then(next => {
+    void interpretDiscussion(snapshot, isHiRef.current ? 'hi' : 'en', controller.signal) .then(proposal => {
       if (controller.signal.aborted || analysisRef.current !== controller || langTagRef.current !== currentLanguage || stageRef.current !== currentStage) return;
+      const next = currentStage==='CLARIFY' && !correctionRef.current && !understandingRef.current.semanticIssue ? retainClarifiedFacts(understandingRef.current,proposal) : proposal;
       analysisRef.current = null;
       setIsAnalyzing(false);
       if(correctionRef.current && sameTerms(understandingRef.current,next) && !next.semanticIssue && !next.pendingConflict && !next.repaymentUnresolved){askForCorrection();return;}
@@ -657,6 +662,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
         ratePeriod: uNow.terms.ratePeriod!,
         method: uNow.terms.method!,
         durationMonths: uNow.terms.durationMonths!,
+        durationDays: uNow.terms.durationDays,
       });
       const total = finNow.totalPaise;
       answersRef.current.push(paise);
@@ -812,10 +818,10 @@ export const VoiceConversationFlow: React.FC<Props> = ({
 
   const handleBorrowerHandoffTap = () => {
     setStage('COMPREHENSION');
-    const months = understanding.terms.durationMonths ?? 1;
+    const period = repaymentDuration(understanding.terms.durationMonths ?? 1, understanding.terms.durationDays, language);
     const msg = isHi
-      ? `${understanding.parties.borrowerName}, अगर आप ${months} महीने बाद लौटाते हैं, तो कुल कितना पैसा लौटाना होगा?`
-      : `${understanding.parties.borrowerName}, if you repay after ${months} months, how much in total will you return?`;
+      ? `${understanding.parties.borrowerName}, अगर आप ${period} बाद लौटाते हैं, तो कुल कितना पैसा लौटाना होगा?`
+      : `${understanding.parties.borrowerName}, if you repay after ${period}, how much in total will you return?`;
     speakPromptAndListen(msg, 'COMPREHENSION', true, false);
   };
 
@@ -892,7 +898,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
     understoodChips.push(formatINR(understanding.terms.principalPaise));
   }
   if (understanding.terms.durationMonths !== undefined) {
-    understoodChips.push(`${understanding.terms.durationMonths} ${isHi ? 'महीने' : 'months'}`);
+    understoodChips.push(repaymentDuration(understanding.terms.durationMonths, understanding.terms.durationDays, language));
   }
   if (understanding.terms.fixedRepaymentPaise !== undefined) {
     understoodChips.push(`${isHi ? 'कुल वापसी' : 'Total to return'}: ${formatINR(understanding.terms.fixedRepaymentPaise)}`);

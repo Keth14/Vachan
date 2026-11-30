@@ -86,13 +86,17 @@ export const TermsSchema = z
     durationMonths: z
       .number()
       .int()
-      .min(1, 'Duration must be at least 1 month')
+      .min(0, 'Duration cannot be negative')
       .max(120, 'Duration must be at most 120 months'),
+    durationDays: z.number().int().min(1).max(3650).optional(),
     durationStartsOn: z.literal('money_received'),
     repayment: z.literal('single_payment_at_end'),
   })
   .strict()
   .superRefine((terms, ctx) => {
+    if (terms.durationDays !== undefined ? (terms.durationMonths !== 0 || terms.rateBps !== 0 || terms.ratePeriod !== 'none' || terms.method !== 'none') : terms.durationMonths < 1) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Use either whole months or exact days with no separate percentage interest', path: ['durationMonths'] });
+    }
     if (terms.fixedRepaymentPaise !== undefined && (terms.fixedRepaymentPaise < terms.principalPaise || terms.rateBps !== 0 || terms.ratePeriod !== 'none' || terms.method !== 'none')) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Invalid fixed repayment terms', path: ['fixedRepaymentPaise'] });
     }
@@ -181,7 +185,7 @@ const UUID_V4_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[
 
 export const AgreementRecordSchema = z
   .object({
-    schema: z.enum(['vachan.agreement/0.1', 'vachan.agreement/0.2']),
+    schema: z.enum(['vachan.agreement/0.1', 'vachan.agreement/0.2', 'vachan.agreement/0.3']),
     agreementId: z.string().regex(UUID_V4_REGEX, 'agreementId must be lowercase UUID v4'),
     mode: z.enum(['live', 'demo']),
     createdAt: z.string().datetime(),
@@ -201,8 +205,9 @@ export const AgreementRecordSchema = z
   })
   .strict()
   .superRefine((record, ctx) => {
-    if ((record.schema === 'vachan.agreement/0.2') !== (record.terms.fixedRepaymentPaise !== undefined)) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Fixed repayment requires schema 0.2', path: ['schema'] });
+    const expectedSchema = record.terms.durationDays !== undefined ? 'vachan.agreement/0.3' : record.terms.fixedRepaymentPaise !== undefined ? 'vachan.agreement/0.2' : 'vachan.agreement/0.1';
+    if (record.schema !== expectedSchema) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Agreement schema version does not match the repayment arrangement', path: ['schema'] });
     }
     // If language is en-IN, ensure English constants are used
     if (record.language === 'en-IN') {

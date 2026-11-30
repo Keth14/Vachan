@@ -66,7 +66,7 @@ export const ComprehensionView: React.FC<Props> = ({ state, dispatch }) => {
         {isHi ? 'ब्याज व कुल रकम की जाँच' : 'Repayment check'}
       </div>
       <h2 id="comprehension-heading" className="vachan-step-title">
-        {appA.comprehension(snap.terms.durationMonths)}
+        {appA.comprehension(snap.terms.durationMonths, snap.terms.durationDays)}
       </h2>
 
       {state.comprehension.attempts > 0 && (

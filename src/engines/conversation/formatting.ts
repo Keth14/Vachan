@@ -103,3 +103,9 @@ export function digitsSpoken(paise: number): string {
   const rupees = Math.floor(Math.abs(Math.round(paise)) / 100);
   return String(rupees).split('').join(' ');
 }
+
+/** Keep day-based periods exact; never turn a week into a month. */
+export function repaymentDuration(months: number, days: number | undefined, lang: 'hi' | 'en'): string {
+  if (days !== undefined) return lang === 'hi' ? `${days} दिन` : `${days} ${days === 1 ? 'day' : 'days'}`;
+  return lang === 'hi' ? `${months} महीने` : `${months} ${months === 1 ? 'month' : 'months'}`;
+}

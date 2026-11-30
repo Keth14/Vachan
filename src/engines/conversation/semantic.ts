@@ -2,12 +2,13 @@ import { z } from 'zod';
 import { exactRupeesToPaise, exactPercentToBps } from './formatting';
 import { normalizeAndValidateName } from './reducer';
 import { parseNumber, interpretConsent } from '../language';
+import { explicitMoneyEvidence, explicitDayEvidence, parseDayDuration } from './evidence';
 import { createEmptyUnderstanding, extractPartiesFromUtterance, type ConversationUnderstanding, type UnderstandingTarget } from './understanding';
 
 export type InterpreterMode = 'basic' | 'local' | 'remote';
 export interface DiscussionTurn { text: string; question?: string }
 const fact = z.object({ value: z.string().trim().min(1).max(400), quote: z.string().min(1).max(4000) }).strict().nullable().optional();
-const responseSchema = z.object({ lender: fact, borrower: fact, principalRupees: fact, totalRupees: fact, extraRupees: fact, percent: fact, period: fact, method: fact, months: fact, receipt: fact, issue: fact }).strict();
+const responseSchema = z.object({ lender: fact, borrower: fact, principalRupees: fact, totalRupees: fact, extraRupees: fact, percent: fact, period: fact, method: fact, months: fact, days: fact, receipt: fact, issue: fact }).strict();
 
 // Explicit yes/no receipt question: do not equate a promise or an ambiguous
 // reply to an either/or question with the actual transfer of money.
@@ -63,10 +64,13 @@ export function decodeProposal(raw: unknown, turns: DiscussionTurn[]): Conversat
   if (u.parties.lenderName && u.parties.borrowerName && u.parties.lenderName.toLowerCase() === u.parties.borrowerName.toLowerCase()) {
     u.parties = { roleConflict: true };
   }
-  const principal = money('principalRupees');
-  const total = money('totalRupees');
+  const corroborated=explicitMoneyEvidence(turns);
+  const statedPrincipal=money('principalRupees');
+  const statedTotal=money('totalRupees');
   const extra = money('extraRupees');
   const percent = get('percent');
+  const principal=statedPrincipal ?? corroborated.principal;
+  const total=statedTotal ?? (percent===undefined ? corroborated.total : undefined);
   if (principal !== undefined && principal >= 10000 && principal <= 1000000000) u.terms.principalPaise = principal;
   if (total !== undefined || extra !== undefined) {
     const amount = total ?? (u.terms.principalPaise !== undefined && extra !== undefined ? u.terms.principalPaise + extra : undefined);
@@ -92,7 +96,19 @@ export function decodeProposal(raw: unknown, turns: DiscussionTurn[]): Conversat
     }
   }
   const months = get('months');
-  if (months && /^\d+$/.test(months) && Number(months) >= 1 && Number(months) <= 120) u.terms.durationMonths = Number(months);
+  const days = get('days');
+  const quotedDays = data.days?.quote ? parseDayDuration(data.days.quote) ?? explicitDayEvidence([{text: data.days.quote}]) : undefined;
+  const explicitDays=explicitDayEvidence(turns);
+  const dayCount=explicitDays ?? (days && /^\d+$/.test(days) && Number(days)===quotedDays ? quotedDays : undefined);
+  if (dayCount!==undefined && u.terms.rateBps===0) {
+    // A day-based fixed repayment is exact. Never use a guessed month equivalent.
+    const monthQuote=data.months?.quote;
+    if(monthQuote && /\bmonths?\b|महीन|mahine/iu.test(monthQuote)) {
+      u.semanticIssue='Conflicting repayment periods. Please confirm the actual agreement.';
+    } else {u.terms.durationMonths=0;u.terms.durationDays=dayCount;}
+  } else if(dayCount!==undefined) {
+    if(u.terms.rateBps!==undefined && u.terms.rateBps>0)u.semanticIssue='Day-based percentage interest is not supported; the agreement cannot be recorded unchanged.';
+  } else if (months && /^\d+$/.test(months) && Number(months) >= 1 && Number(months) <= 120) u.terms.durationMonths = Number(months);
   const receipt = get('receipt');
   const explicitReceipt = lastReceiptAnswer(turns);
   if (receipt === 'received_in_full' || receipt === 'not_yet_received') {
@@ -102,6 +118,11 @@ export function decodeProposal(raw: unknown, turns: DiscussionTurn[]): Conversat
   }
   const issue = get('issue');
   if (issue) u.semanticIssue = issue;
+  // If a separately grounded amount disagrees with the model, ask rather than choose.
+  if(statedPrincipal!==undefined && corroborated.principal!==undefined && statedPrincipal!==corroborated.principal){
+    delete u.terms.principalPaise;
+  }
+  if(statedTotal!==undefined && corroborated.total!==undefined && statedTotal!==corroborated.total)u.repaymentUnresolved=true;
   return u;
 }
 
@@ -159,6 +180,8 @@ export function applyDirectAnswer(u: ConversationUnderstanding, target: Understa
     return next;
   }
   if (target === 'durationMonths' && u.terms.durationMonths === undefined) {
+    const days=parseDayDuration(clean);
+    if(days!==undefined){if(u.terms.rateBps!==0)return null;next.terms.durationMonths=0;next.terms.durationDays=days;return next;}
     const p = parseNumber(clean.replace(/\s*(?:months?|महीने|महीना|mahine|mahina)$/iu,''),{expectedField:'durationMonths'});
     if(p.status !== 'valid')return null;
     next.terms.durationMonths=p.value;
@@ -172,4 +195,38 @@ export function applyDirectAnswer(u: ConversationUnderstanding, target: Understa
     return next;
   }
   return null;
+}
+
+/** Model re-extraction during a clarification may omit facts already collected.
+ * Preserve omissions, never silently overwrite conflicting facts. An explicit
+ * correction of the reviewed agreement still uses the fresh model proposal.
+ */
+export function retainClarifiedFacts(previous: ConversationUnderstanding, proposal: ConversationUnderstanding): ConversationUnderstanding {
+  const next={...proposal,parties:{...previous.parties,...proposal.parties},terms:{...previous.terms,...proposal.terms}};
+  for(const role of ['lenderName','borrowerName'] as const){
+    const before=previous.parties[role], after=proposal.parties[role];
+    if(!after)next.parties[role]=before;
+    else if(before&&before.toLocaleLowerCase()!==after.toLocaleLowerCase())delete next.parties[role];
+  }
+  if(next.parties.lenderName&&next.parties.borrowerName&&next.parties.lenderName.toLocaleLowerCase()===next.parties.borrowerName.toLocaleLowerCase())next.parties.roleConflict=true;
+  if(!next.disbursementStatus)next.disbursementStatus=previous.disbursementStatus;
+  else if(previous.disbursementStatus&&previous.disbursementStatus!==next.disbursementStatus)delete next.disbursementStatus;
+  // A new rate/fixed-total arrangement cannot be combined with an old one.
+  if((previous.terms.fixedRepaymentPaise!==undefined&&proposal.terms.rateBps!==undefined&&proposal.terms.rateBps>0)||(proposal.terms.fixedRepaymentPaise!==undefined&&previous.terms.rateBps!==undefined&&previous.terms.rateBps>0)){
+    next.repaymentUnresolved=true;
+  }
+  for(const field of ['principalPaise','fixedRepaymentPaise','rateBps','ratePeriod','method'] as const){
+    const before=previous.terms[field],after=proposal.terms[field];
+    if(before!==undefined&&after!==undefined&&before!==after){
+      next.pendingConflict??={field,existingValue:before,proposedValue:after};
+      Object.assign(next.terms,{[field]:before});
+    }
+  }
+  const beforeMonths=previous.terms.durationMonths,afterMonths=proposal.terms.durationMonths;
+  if(beforeMonths!==undefined&&afterMonths!==undefined&&(beforeMonths!==afterMonths||previous.terms.durationDays!==proposal.terms.durationDays)){
+    delete next.terms.durationMonths;delete next.terms.durationDays;
+  }
+  if(previous.semanticIssue&&!proposal.semanticIssue)next.semanticIssue=previous.semanticIssue;
+  if(previous.repaymentUnresolved&&proposal.terms.fixedRepaymentPaise===undefined&&proposal.terms.rateBps===undefined)next.repaymentUnresolved=true;
+  return next;
 }

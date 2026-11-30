@@ -59,6 +59,7 @@ export function sealReviewedAgreement(
       ratePeriod: snap.terms.ratePeriod,
       method: snap.terms.method,
       durationMonths: snap.terms.durationMonths,
+      ...(snap.terms.durationDays !== undefined ? { durationDays: snap.terms.durationDays } : {}),
     });
     if (
       fin.totalPaise !== snap.computed.totalPaise ||
@@ -92,7 +93,7 @@ export function sealReviewedAgreement(
     }
 
     const record: AgreementRecord = {
-      schema: snap.terms.fixedRepaymentPaise !== undefined ? 'vachan.agreement/0.2' : 'vachan.agreement/0.1',
+      schema: snap.terms.durationDays !== undefined ? 'vachan.agreement/0.3' : snap.terms.fixedRepaymentPaise !== undefined ? 'vachan.agreement/0.2' : 'vachan.agreement/0.1',
       agreementId,
       mode: state.mode,
       createdAt,

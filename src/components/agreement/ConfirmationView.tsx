@@ -50,6 +50,7 @@ export const ConfirmationView: React.FC<Props> = ({ role, state, dispatch, onSea
     method: methodText,
     total: formatINR(snap.computed.totalPaise),
     n: snap.terms.durationMonths,
+    days: snap.terms.durationDays,
     borrower: snap.parties.borrower.name,
     disbursementStatus: snap.disbursement.status,
   };

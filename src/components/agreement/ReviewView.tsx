@@ -5,6 +5,7 @@ import {
   digitsSpoken,
   exactRupeesToPaise,
   exactPercentToBps,
+  repaymentDuration,
 } from '../../engines/conversation/formatting';
 import { getAppendixAStrings } from '../../engines/conversation/strings';
 import type { AgreementState, ConversationAction, ClarifyField } from '../../engines/conversation/types';
@@ -337,7 +338,7 @@ export const ReviewView: React.FC<Props> = ({ state, dispatch }) => {
           <dt>{isHi ? 'अवधि' : 'Repayment duration'}</dt>
           <dd>
             <span>
-              {state.acceptedTerms.durationMonths} {isHi ? 'महीने' : 'months'} ({isHi ? 'अंत में एक भुगतान' : 'single payment at end'})
+              {repaymentDuration(state.acceptedTerms.durationMonths ?? 0, state.acceptedTerms.durationDays, lang)} ({isHi ? 'अंत में एक भुगतान' : 'single payment at end'})
             </span>
             <button type="button" className="vachan-change-btn" onClick={() => startEdit('durationMonths')}>
               {isHi ? 'बदलें' : 'Change'}
@@ -401,7 +402,8 @@ export const ReviewView: React.FC<Props> = ({ state, dispatch }) => {
         <p>
           {appA.durationStart(
             state.acceptedTerms.durationMonths ?? 0,
-            state.parties.borrowerName
+            state.parties.borrowerName,
+            state.acceptedTerms.durationDays
           )}
         </p>
         <p>{appA.notRecorded}</p>
