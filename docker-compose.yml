@@ -10,11 +10,14 @@ services:
       VACHAN_AI_MODEL: qwen3:4b-instruct-2507-q4_K_M
       VACHAN_STT_URL: http://speaches:8000/v1/audio/transcriptions
       VACHAN_STT_MODEL: Systran/faster-whisper-small
+      VACHAN_DIARIZER_URL: http://diarizer:3002/diarize
     depends_on:
       model-init:
         condition: service_completed_successfully
       speech-init:
         condition: service_completed_successfully
+      diarizer:
+        condition: service_healthy
     extra_hosts:
       - "host.docker.internal:host-gateway"
     restart: unless-stopped
@@ -41,6 +44,15 @@ services:
       timeout: 3s
       retries: 3
       start_period: 3s
+  diarizer:
+    build:
+      context: ./diarizer
+    restart: unless-stopped
+    healthcheck:
+      test: ['CMD', 'python', '-c', "import urllib.request; urllib.request.urlopen('http://127.0.0.1:3002/health', timeout=3).read()"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
   ollama:
     image: ollama/ollama:0.13.3
     environment:

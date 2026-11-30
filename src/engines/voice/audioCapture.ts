@@ -91,7 +91,7 @@ export function captureAudio(win: any, opts: Options): CaptureHandle {
         opts.onProcessing();
         requestDeadline = setTimeout(() => fail('Transcription took too long'), 105000);
         try {
-          const r = await win.fetch('/api/transcribe', { method: 'POST', body: audio, headers: { 'Content-Type': type }, signal: abort.signal });
+          const r = await win.fetch('/api/transcribe', { method: 'POST', body: audio, headers: { 'Content-Type': type, ...(opts.continuous?{'X-Vachan-Discussion':'1'}:{}) }, signal: abort.signal });
           if (!r.ok) throw Error('Transcription unavailable');
           const data = await r.json();
           if (typeof data?.text !== 'string' || !data.text.trim() || data.text.length > 12000) throw Error('No speech captured');

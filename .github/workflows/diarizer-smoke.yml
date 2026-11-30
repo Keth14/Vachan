@@ -1,0 +1,18 @@
+name: Real speaker separation smoke
+on:
+  pull_request:
+    paths: ["diarizer/**", "docker-compose.yml"]
+permissions:
+  contents: read
+jobs:
+  speakers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose up --build -d --wait diarizer
+      - run: |
+          curl --fail --location --retry 3 https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/0-four-speakers-zh.wav -o /tmp/speakers.wav
+          docker compose exec -T diarizer python -c 'import json,sys,urllib.request; audio=sys.stdin.buffer.read(); r=urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:3002/diarize",data=audio,headers={"Content-Type":"audio/wav"}),timeout=120); s=json.load(r)["segments"]; print("Estimated clusters:",len(set(x["speaker"] for x in s))); assert len(set(x["speaker"] for x in s))>=2' < /tmp/speakers.wav
+      - if: always()
+        run: docker compose logs diarizer && docker compose down

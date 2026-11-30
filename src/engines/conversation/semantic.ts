@@ -6,7 +6,7 @@ import { explicitMoneyEvidence, explicitDayEvidence, parseDayDuration } from './
 import { createEmptyUnderstanding, extractPartiesFromUtterance, type ConversationUnderstanding, type UnderstandingTarget } from './understanding';
 
 export type InterpreterMode = 'basic' | 'local' | 'remote';
-export interface DiscussionTurn { text: string; question?: string }
+export interface DiscussionTurn { text: string; question?: string; speaker?: string }
 const fact = z.object({ value: z.string().trim().min(1).max(400), quote: z.string().min(1).max(4000) }).strict().nullable().optional();
 const responseSchema = z.object({ lender: fact, borrower: fact, principalRupees: fact, totalRupees: fact, extraRupees: fact, percent: fact, period: fact, method: fact, months: fact, days: fact, receipt: fact, issue: fact }).strict();
 
@@ -126,13 +126,13 @@ export function decodeProposal(raw: unknown, turns: DiscussionTurn[]): Conversat
   return u;
 }
 
-export async function getInterpreterStatus(signal?: AbortSignal): Promise<{ mode: InterpreterMode; speech?: 'local' | 'remote'; tts?: boolean }> {
+export async function getInterpreterStatus(signal?: AbortSignal): Promise<{ mode: InterpreterMode; speech?: 'local' | 'remote'; tts?: boolean; speakerSeparation?:boolean }> {
   try {
     const deadline = AbortSignal.timeout(3500);
     const r = await fetch('/api/status', { signal: signal ? AbortSignal.any([signal, deadline]) : deadline, cache: 'no-store' });
     if (!r.ok) return { mode: 'basic' };
-    const { mode, speech, tts } = await r.json();
-    return { mode: mode === 'local' || mode === 'remote' ? mode : 'basic', ...(speech === 'local' || speech === 'remote' ? { speech } : {}), ...(tts === true ? {tts:true} : {}) };
+    const { mode, speech, tts, speakerSeparation } = await r.json();
+    return { mode: mode === 'local' || mode === 'remote' ? mode : 'basic', ...(speech === 'local' || speech === 'remote' ? { speech } : {}), ...(tts === true ? {tts:true} : {}),...(speakerSeparation===true?{speakerSeparation:true}:{}) };
   } catch { return { mode: 'basic' }; }
 }
 export async function getInterpreterMode(signal?: AbortSignal): Promise<InterpreterMode> {

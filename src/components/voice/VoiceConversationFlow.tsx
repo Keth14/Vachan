@@ -114,7 +114,9 @@ export const VoiceConversationFlow: React.FC<Props> = ({
   const sealedOnceRef = useRef(false);
   const borrowerConfirmationTextRef = useRef<string | undefined>();
   const inputsRef = useRef({ voice: false, typed: false });
-  const handleSegmentRef = useRef<(text: string, via?: 'voice' | 'typed') => void>(() => {});
+  const recordingNumberRef=useRef(0);
+  const [speakerCount,setSpeakerCount]=useState(0);
+  const handleSegmentRef = useRef<(text: string, via?: 'voice' | 'typed', turns?:DiscussionTurn[]) => void>(() => {});
 
   const stageRef = useRef(stage);
   stageRef.current = stage;
@@ -167,7 +169,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
         setSpokenNotice(isHiRef.current?'माइक्रोफ़ोन रुक गया है। फिर सुनने के लिए बीच का बटन दबाएँ।':'Microphone paused. Tap the microphone to keep listening.');
       }
     }};
-    if(listenAfter&&!isPausedRef.current&&ctrl.isUsingTranscription()&&(targetStage==='LISTEN'||targetStage==='CLARIFY')&&!guidedPermissionRef.current&&!currencyPendingRef.current){
+    if(listenAfter&&!isPausedRef.current&&ctrl.isUsingTranscription()&&(targetStage==='LISTEN'||targetStage==='CLARIFY')&&!guidedPermissionRef.current&&!currencyPendingRef.current&&getNextClarificationQuestion(understandingRef.current,language)?.target!=='disbursement'){
       ctrl.speakAndListen(promptText,langTagRef.current,speedRef.current,makeContext(targetStage),options);
     }else ctrl.speak(promptText, langTagRef.current, speedRef.current, () => {
       if (!listenAfter || isPausedRef.current || stageRef.current !== targetStage) return;
@@ -207,11 +209,11 @@ export const VoiceConversationFlow: React.FC<Props> = ({
           else if (next === 'listening') setErrorMsg(null);
         },
         onInterimTranscript: (t) => setInterimText(t),
-        onFinalTranscript: (text, ctx) => {
+        onFinalTranscript: (text, ctx, turns) => {
           if (ctx.sessionId !== sessionIdRef.current || ctx.language !== langTagRef.current || ctx.step !== makeContext(stageRef.current).step || ctx.role !== makeContext(stageRef.current).role) {
             return;
           }
-          handleSegmentRef.current(text, 'voice');
+          handleSegmentRef.current(text, 'voice',turns);
         },
         onFallbackToTyped: (reason) => {
           setUnavailableReason(reason);
@@ -665,7 +667,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
     });
   };
 
-  const handleSpokenSegment = (text: string, via: 'voice' | 'typed' = 'voice') => {
+  const handleSpokenSegment = (text: string, via: 'voice' | 'typed' = 'voice', turns?:DiscussionTurn[]) => {
     setErrorMsg(null);
     setLastHeardText(text);
     const curStage = stageRef.current;
@@ -709,7 +711,11 @@ export const VoiceConversationFlow: React.FC<Props> = ({
     }
 
     if (modeRef.current !== 'basic' && (curStage === 'LISTEN' || curStage === 'CLARIFY' || curStage === 'REVIEW' && interpretConsent(text).intent !== 'yes')) {
-      discussionRef.current.push({ text, ...(curStage !== 'LISTEN' && promptRef.current ? { question: promptRef.current } : {}) });
+      if(curStage==='LISTEN'&&turns?.length){
+        const recording=++recordingNumberRef.current;
+        setSpeakerCount(new Set(turns.map(t=>t.speaker).filter(Boolean)).size);
+        discussionRef.current.push(...turns.map(t=>({text:t.text,...(t.speaker&&/^speaker-\d+$/u.test(t.speaker)?{speaker:'recording-'+recording+':'+t.speaker}:{})})));
+      }else discussionRef.current.push({ text, ...(curStage !== 'LISTEN' && promptRef.current ? { question: promptRef.current } : {}) });
       if(curStage!=='LISTEN' && hasForeignCurrency(text)){analyzeDiscussion();return;}
       if (curStage === 'CLARIFY' && !correctionRef.current) {
         const q = getNextClarificationQuestion(understandingRef.current, isHiRef.current ? 'hi' : 'en');
@@ -927,6 +933,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
       const ctrl = voiceCtrlRef.current;
       if (!ctrl) return;
       if (orbState === 'thinking') return;
+      if(orbState==='speaking'){interruptSpeech();return;}
       if (isPaused || orbState !== 'listening') {
         isPausedRef.current = false;
         setIsPaused(false);
@@ -1090,6 +1097,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
         )}
         {analysisFailed && <button type="button" className="vachan-primary-btn" onClick={() => retryRef.current()}>{isHi ? 'फिर कोशिश करें' : 'Try again'}</button>}
 
+        {speakerCount>0&&stage!=='START'&&<p className="vachan-subtext">{isHi?`इस रिकॉर्डिंग में ${speakerCount} अनुमानित आवाज़ें`:`${speakerCount} estimated voice groups in the latest recording`}</p>}
         {lastHeardText && stage !== 'START' && (
           <p className="vachan-subtext" aria-live="polite">
             {isHi ? 'सुना/दर्ज किया:' : 'Heard:'} “{lastHeardText.length > 180 ? `${lastHeardText.slice(0, 180)}…` : lastHeardText}”

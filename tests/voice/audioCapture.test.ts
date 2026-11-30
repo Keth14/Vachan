@@ -141,3 +141,25 @@ describe('Whole-discussion recording', () => {
     ctrl.dispose();
   });
 });
+
+it('cancels the spoken prompt on voice activity while retaining the same recording', async()=>{
+  vi.useFakeTimers();
+  const h=harness(),finals=vi.fn();
+  const cancel=vi.fn();
+  h.win.speechSynthesis={getVoices:()=>[{lang:'en-IN',name:'English'}],speak:vi.fn(),cancel};
+  h.win.SpeechSynthesisUtterance=class {constructor(public text:string){}};
+  const ctrl=new VoiceController({win:h.win,callbacks:{onStateChange:vi.fn(),onInterimTranscript:vi.fn(),onFinalTranscript:finals,onFallbackToTyped:vi.fn(),onMissingVoiceOnce:vi.fn()}});
+  ctrl.enableTranscription();
+  ctrl.speakAndListen('What did you agree to?','en-IN','normal',ctx,{continuous:true});
+  await flush();
+  expect(ctrl.getState()).toBe('speaking');
+  const calls=cancel.mock.calls.length;
+  vi.advanceTimersByTime(400);
+  expect(ctrl.getState()).toBe('listening');
+  expect(cancel.mock.calls.length).toBeGreaterThan(calls);
+  expect(h.instances).toHaveLength(1);
+  ctrl.finishListening(()=>{});
+  await flush();
+  expect(finals).toHaveBeenCalledWith('Ram gave Krishna two thousand.',ctx);
+  ctrl.dispose();
+});

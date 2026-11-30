@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createApi, readConfig, validateRequest } from './interpreter.mjs';
+import { createApi, readConfig, validateRequest, alignSpeakerTurns } from './interpreter.mjs';
 
 const config = { url: 'https://provider.example/chat/completions', model: 'test-model', key: 'not-a-real-key', local: false };
 const turn = { text: 'Ravi, I will give you two thousand. You return twenty two hundred in six months.' };
@@ -118,4 +118,12 @@ test('keeps supported facts when another model field has invented evidence, neve
     assert.equal(r.status,200);
     assert.deepEqual(await r.json(),{principalRupees:{value:'2000',quote:'two thousand'},borrower:null});
   });
+});
+
+test('audio speaker alignment preserves words and does not label overlapping voices',()=>{
+  const words=[{word:'I',start:0,end:.2},{word:'lend',start:.2,end:.5},{word:'you',start:.5,end:.8},{word:'yes',start:1,end:1.4},{word:'okay',start:1.5,end:1.8}];
+  const spans=[{start:0,end:1,speaker:0},{start:1,end:2,speaker:1},{start:1.5,end:1.8,speaker:0}];
+  assert.deepEqual(alignSpeakerTurns(words,spans,'I lend you yes okay'),[{text:'I lend you',speaker:'speaker-0'},{text:'yes',speaker:'speaker-1'},{text:'okay'}]);
+  assert.equal(alignSpeakerTurns(words,spans,'different transcript'),undefined);
+  assert.deepEqual(validateRequest({language:'en',turns:[{text:'I lend',speaker:'recording-1:speaker-0'}]}).turns,[{text:'I lend',speaker:'recording-1:speaker-0'}]);
 });

@@ -464,7 +464,7 @@ export class VoiceController {
       onReady: () => { if (token === this.generationToken && !this.disposed && (!overlapPrompt||this.state!=='speaking')) this.setState('listening'); },
       onVoiceStart: () => { if(overlapPrompt&&token===this.generationToken&&!this.disposed&&this.state==='speaking'){this.cancelSynthesisOnly();this.setState('listening');} },
       onSpeakerTurns: turns => {speakerTurns=turns;},
-      onProcessing: () => { if (token === this.generationToken && !this.disposed) this.setState('thinking'); },
+      onProcessing: () => { if (token === this.generationToken && !this.disposed){if(overlapPrompt)this.cancelSynthesisOnly();this.setState('thinking');} },
     });
     this.activeCapture = capture;
     void capture.result.then(text => {
