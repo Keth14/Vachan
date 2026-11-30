@@ -207,3 +207,42 @@ it('corrects a dollar-sign recognition error only after explicit INR confirmatio
   expect(speech.prompts.at(-1)).toContain('three thousand rupees');
   expect(fetcher.mock.calls.every(c=>c[0]==='/api/status')).toBe(true);
 });
+
+it('uses the actual latest recording transcript without model latency and asks about the calendar deadline',async()=>{
+  const speech=mockSpeech();
+  const fetcher=vi.fn(async(url:string)=>{if(url==='/api/status')return ok({mode:'local'});throw Error('unnecessary AI');});
+  vi.stubGlobal('fetch',fetcher);
+  render(<App/>);
+  fireEvent.click(screen.getByRole('button',{name:'Start a conversation'}));
+  await screen.findByText('Conversation AI · local model');
+  fireEvent.click(screen.getByText('Borrower agrees'));fireEvent.click(screen.getByText('Lender agrees'));
+  speech.speak('I will lend you 2,000 but I want 3,000 and return Okay I will give you 3,000 by the end of the week');
+  fireEvent.click(screen.getByText('Done talking →'));
+  speech.speak('Kate');speech.speak('Spade');
+  expect(speech.prompts.at(-1)).toContain('end of the week');
+  speech.speak('six days');speech.speak('yes');
+  expect(screen.getByText('I am Spade — I agree')).toBeDefined();
+  expect(speech.prompts.at(-1)).toContain('6 days');
+  speech.speak('yes');speech.speak('yes');
+  await screen.findByText('Your agreement record is sealed');
+  expect(fetcher.mock.calls.every(c=>c[0]==='/api/status')).toBe(true);
+});
+it('offers an explicit guided recovery after a model failure without fabricating conditions',async()=>{
+  const speech=mockSpeech();
+  vi.stubGlobal('fetch',vi.fn(async(url:string)=>url==='/api/status'?ok({mode:'local'}):{ok:false,json:async()=>({error:'interpretation_unavailable'})}));
+  render(<App/>);
+  fireEvent.click(screen.getByRole('button',{name:'Start a conversation'}));
+  await screen.findByText('Conversation AI · local model');
+  fireEvent.click(screen.getByText('Borrower agrees'));fireEvent.click(screen.getByText('Lender agrees'));
+  speech.speak('We need to discuss an unusual arrangement.');
+  fireEvent.click(screen.getByText('Done talking →'));
+  await screen.findByText('Continue with short questions');
+  fireEvent.click(screen.getByText('Continue with short questions'));
+  expect(speech.prompts.at(-1)).toContain('no other conditions');
+  speech.speak('yes');
+  speech.speak('Kate');speech.speak('Spade');speech.speak('2000');speech.speak('3000');speech.speak('six days');speech.speak('yes');
+  expect(screen.getByText('I am Spade — I agree')).toBeDefined();
+  expect(screen.queryByText('Your agreement record is sealed')).toBeNull();
+  speech.speak('yes');speech.speak('yes');
+  await screen.findByText('Your agreement record is sealed');
+});

@@ -192,3 +192,14 @@ it('uses an explicitly confirmed INR correction without altering the original tr
   expect(u?.terms).toMatchObject({principalPaise:250000,fixedRepaymentPaise:300000,durationDays:7});
   expect(u?.segments).toEqual([t[0].text]);
 });
+
+it('keeps both exact amounts from the unpunctuated screen-recording transcript without guessing the week-end deadline',()=>{
+  const t=[{text:'I will lend you 2,000 but I want 3,000 and return Okay I will give you 3,000 by the end of the week'}];
+  const u=tryPlainFixedExchange(t);
+  expect(u?.terms).toMatchObject({principalPaise:200000,fixedRepaymentPaise:300000,rateBps:0});
+  expect(u?.terms.durationMonths).toBeUndefined();
+  expect(u?.terms.durationDays).toBeUndefined();
+  expect(u?.durationHint).toBe('end_of_week');
+  expect(tryPlainFixedExchange([{text:t[0].text+' if you work for me'}])).toBeNull();
+  expect(tryPlainFixedExchange([{text:t[0].text.replace('give you 3,000','give you 3,500')}])).toBeNull();
+});

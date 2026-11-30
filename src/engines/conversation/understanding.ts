@@ -36,6 +36,7 @@ export interface ConversationUnderstanding {
   lastError?: string;
   repaymentUnresolved?: boolean;
   semanticIssue?: string;
+  durationHint?: 'end_of_week';
 }
 
 export function createEmptyUnderstanding(): ConversationUnderstanding {

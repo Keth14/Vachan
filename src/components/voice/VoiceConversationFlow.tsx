@@ -90,6 +90,10 @@ export const VoiceConversationFlow: React.FC<Props> = ({
   const [recordedSpeech, setRecordedSpeech] = useState(false);
   const finishingRef = useRef(false);
   const [analysisFailed, setAnalysisFailed] = useState(false);
+  const [offerGuided, setOfferGuided] = useState(false);
+  const guidedRef = useRef(false);
+  const guidedPermissionRef = useRef(false);
+  const guidedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const modeRef = useRef<InterpreterMode>('basic');
   const consentStartedRef = useRef(false);
   const initialDisclosureRef = useRef<{mode:InterpreterMode;recording:boolean;speech?:'local'|'remote'} | null>(null);
@@ -248,6 +252,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
     return () => {
       statusAbort.abort();
       analysisRef.current?.abort();
+      if(guidedTimerRef.current)clearTimeout(guidedTimerRef.current);
       discussionRef.current = [];
       ctrl.dispose();
       voiceCtrlRef.current = null;
@@ -348,7 +353,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
   };
 
   const advanceAfterUnderstanding = (nextU: ConversationUnderstanding) => {
-    if(currencyPendingRef.current)return;
+    if(currencyPendingRef.current || guidedPermissionRef.current)return;
     if (nextU.semanticIssue) {
       setStage('CLARIFY');
       setErrorMsg(null);
@@ -366,7 +371,8 @@ export const VoiceConversationFlow: React.FC<Props> = ({
     if (q) {
       setStage('CLARIFY');
       const question = modeRef.current !== 'basic' && q.target === 'parties' ? (isHiRef.current ? 'पैसा कौन दे रहा है? उनका नाम बताइए।' : 'Who is giving the money? Please tell me their name.') : modeRef.current !== 'basic' && q.target === 'disbursement' ? (isHiRef.current ? `क्या ${nextU.parties.borrowerName} को पूरा पैसा मिल चुका है?` : `Has ${nextU.parties.borrowerName} received the money in full?`) : modeRef.current !== 'basic' && q.target === 'durationMonths' && nextU.terms.rateBps===0 ? (isHiRef.current ? 'पैसा कब लौटाना है? दिन, हफ्ते या महीने बताइए।' : 'When will the money be returned? Tell me the number of days, weeks, or months.') : q.text;
-      const spoken = nextU.lastError ? `${isHiRef.current ? 'मैं ठीक से समझ नहीं पाया।' : 'I did not catch that.'} ${question}` : question;
+      const clarifiedQuestion=q.target==='durationMonths' && nextU.durationHint==='end_of_week' ? (isHiRef.current?'आपने हफ्ते के अंत तक कहा। पूरा पैसा मिलने के कितने दिन बाद लौटाना है?':'You said by the end of the week. How many days after receiving the money should it be returned?') : question;
+      const spoken = nextU.lastError ? `${isHiRef.current ? 'मैं ठीक से समझ नहीं पाया।' : 'I did not catch that.'} ${clarifiedQuestion}` : clarifiedQuestion;
       if (nextU.lastError) {
         setErrorMsg(isHiRef.current ? 'मैं ठीक से समझ नहीं पाया।' : 'I did not catch that. Please repeat the relevant detail.');
       }
@@ -442,7 +448,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
       return;
     }
     const lenAt = new Date().toISOString();
-    if (sealedOnceRef.current || currencyPendingRef.current) return;
+    if (sealedOnceRef.current || currencyPendingRef.current || guidedPermissionRef.current) return;
     if (!borrowerConsent || !lenderConsent || !borrowerConfAtRef.current || stageRef.current !== 'CONFIRM_LENDER') { setErrorMsg('Both participants must confirm first.'); return; }
     let st = createInitialState(langTagRef.current, 'live');
     st = conversationReducer(st, {
@@ -548,6 +554,22 @@ export const VoiceConversationFlow: React.FC<Props> = ({
 
   // Every model call uses the full discussion, including the actual preceding
   // questions. No per-utterance regex parsing in model mode.
+  // An unavailable general model must not trap the user. Guided recovery
+  // explicitly starts a simple agreement from spoken answers, not guessed facts
+  // from an incompletely understood transcript. Prior transcript is retained.
+  const startGuided = () => {
+    if (currencyPendingRef.current || correctionRef.current || understandingRef.current.semanticIssue) return;
+    analysisRef.current?.abort();
+    analysisRef.current=null;
+    if(guidedTimerRef.current)clearTimeout(guidedTimerRef.current);
+    setOfferGuided(false);
+    setIsAnalyzing(false);
+    setAnalysisFailed(false);
+    setErrorMsg(null);
+    guidedPermissionRef.current=true;
+    setStage('CLARIFY');
+    speakPromptAndListen(isHiRef.current?'मैं पूरी बात समझ नहीं पाया। क्या यह केवल एक बार में लौटाने वाला तय रकम का उधार है, बिना दूसरी शर्तों के?':'I could not understand everything. Is this a loan with one fixed repayment and no other conditions? Say yes or no.','CLARIFY',true);
+  };
   const analyzeDiscussion = (afterCurrencyConfirmation = false) => {
     if (modeRef.current === 'basic' || analysisRef.current) return;
     if (!discussionRef.current.length) {
@@ -578,6 +600,9 @@ export const VoiceConversationFlow: React.FC<Props> = ({
     const currentStage = stageRef.current;
     const snapshot = discussionRef.current.map(t => ({ ...t }));
     setIsAnalyzing(true);
+    setOfferGuided(false);
+    if(guidedTimerRef.current)clearTimeout(guidedTimerRef.current);
+    guidedTimerRef.current=setTimeout(()=>{if(analysisRef.current===controller&&!correctionRef.current&&!understandingRef.current.semanticIssue)setOfferGuided(true);},8000);
     setAnalysisFailed(false);
     setErrorMsg(null);
     setInterimText('');
@@ -587,6 +612,8 @@ export const VoiceConversationFlow: React.FC<Props> = ({
       if (controller.signal.aborted || analysisRef.current !== controller || langTagRef.current !== currentLanguage || stageRef.current !== currentStage) return;
       const next = currentStage==='CLARIFY' && !correctionRef.current && !understandingRef.current.semanticIssue ? retainClarifiedFacts(understandingRef.current,proposal) : proposal;
       analysisRef.current = null;
+      if(guidedTimerRef.current)clearTimeout(guidedTimerRef.current);
+      setOfferGuided(false);
       setIsAnalyzing(false);
       if(correctionRef.current && sameTerms(understandingRef.current,next) && !next.semanticIssue && !next.pendingConflict && !next.repaymentUnresolved){askForCorrection();return;}
       correctionRef.current=false;
@@ -596,6 +623,8 @@ export const VoiceConversationFlow: React.FC<Props> = ({
     }).catch((err:unknown) => {
       if (controller.signal.aborted || analysisRef.current !== controller) return;
       analysisRef.current = null;
+      if(guidedTimerRef.current)clearTimeout(guidedTimerRef.current);
+      setOfferGuided(!correctionRef.current&&!understandingRef.current.semanticIssue);
       setIsAnalyzing(false);
       setAnalysisFailed(true);
       const invalid=err instanceof Error&&err.message==='interpretation_invalid';
@@ -634,6 +663,22 @@ export const VoiceConversationFlow: React.FC<Props> = ({
     const curStage = stageRef.current;
     if (analysisRef.current || sealedOnceRef.current) return;
     if (curStage === 'LISTEN' || curStage === 'CLARIFY' || curStage === 'REVIEW') inputsRef.current[via] = true;
+    if(guidedPermissionRef.current){
+      const intent=interpretConsent(text).intent;
+      if(intent==='yes'){
+        guidedPermissionRef.current=false;
+        guidedRef.current=true;
+        const next=createEmptyUnderstanding();
+        next.segments=discussionRef.current.map(t=>t.text);
+        understandingRef.current=next;setUnderstanding(next);
+        advanceAfterUnderstanding(next);
+      }else if(intent==='no'){
+        guidedPermissionRef.current=false;
+        setAnalysisFailed(true);
+        setSpokenNotice(isHiRef.current?'यह समझौता सरल तरीके से दर्ज नहीं हो सकता। फिर कोशिश करें या बाहर निकलें।':'This agreement needs full interpretation. Retry the AI or exit without signing.');
+      }else speakPromptAndListen(isHiRef.current?'क्या तय रकम एक बार में लौटानी है, बिना दूसरी शर्तों के? हाँ या नहीं।':'Is there one fixed repayment with no other conditions? Say yes or no.','CLARIFY',true);
+      return;
+    }
     if(currencyPendingRef.current){
       const intent=interpretConsent(text).intent;
       if(intent==='yes' || /^(?:indian rupees|rupees|भारतीय रुपये|रुपये)[.!]?$/iu.test(text.trim())){
@@ -665,7 +710,12 @@ export const VoiceConversationFlow: React.FC<Props> = ({
           return;
         }
       }
-      if (curStage !== 'LISTEN') analyzeDiscussion();
+      if (curStage !== 'LISTEN') {
+        if(guidedRef.current&&!correctionRef.current){
+          const msg=isHiRef.current?'कृपया सिर्फ़ पूछी गई जानकारी बताइए।':'Please answer just that question. ';
+          speakPromptAndListen(msg+promptRef.current.replace(/^(?:Please answer just that question\. )+/u,''),'CLARIFY',true);
+        }else analyzeDiscussion();
+      }
       return;
     }
 
@@ -1016,6 +1066,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
         {stage === 'START' && !statusReady && <p className="vachan-subtext">{isHi ? 'तैयार हो रहा है…' : 'Getting ready…'}</p>}
         {stage === 'START' && statusReady && <p className="vachan-subtext">{interpreterMode === 'remote' ? (isHi ? 'बातचीत एआई सेवा' : 'Conversation AI · online') : interpreterMode === 'local' ? (isHi ? 'स्थानीय बातचीत एआई' : 'Conversation AI · local model') : (isHi ? 'सीमित बातचीत पहचान' : 'Basic speech mode · limited understanding')}</p>}
         {stage === 'START' && statusReady && recordedSpeech && <p className="vachan-subtext">{isHi ? 'बातचीत की रिकॉर्डिंग से आवाज़ पहचानी जाएगी।' : 'Conversation audio will be transcribed when you finish.'}</p>}
+        {offerGuided && !guidedPermissionRef.current && <button type="button" className="vachan-secondary-btn" onClick={startGuided}>{isHi?'छोटे सवालों से जारी रखें':'Continue with short questions'}</button>}
         {analysisFailed && <button type="button" className="vachan-primary-btn" onClick={() => retryRef.current()}>{isHi ? 'फिर कोशिश करें' : 'Try again'}</button>}
 
         {lastHeardText && stage !== 'START' && (

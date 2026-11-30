@@ -177,8 +177,10 @@ export function applyDirectAnswer(u: ConversationUnderstanding, target: Understa
   }
   if (target === 'rate' && (u.repaymentUnresolved || u.terms.rateBps === undefined || (u.terms.fixedRepaymentPaise !== undefined && u.terms.fixedRepaymentPaise < (u.terms.principalPaise ?? 0))) && u.terms.principalPaise !== undefined) {
     const p = parseNumber(clean);
-    if (p.status !== 'valid' || p.paise === undefined || p.paise < u.terms.principalPaise) return null;
-    next.terms.fixedRepaymentPaise = p.paise;
+    const sameAmount=/^(?:no (?:extra )?interest|same amount|the same amount|बिना ब्याज|कोई ब्याज नहीं|bina byaj)$/iu.test(clean);
+    if (!sameAmount && (p.status !== 'valid' || p.paise === undefined || p.paise < u.terms.principalPaise)) return null;
+    const total=sameAmount?u.terms.principalPaise:p.status==='valid'?p.paise!:0;
+    next.terms.fixedRepaymentPaise = total;
     next.repaymentUnresolved = false;
     next.terms.rateBps = 0;
     next.terms.ratePeriod = 'none';
@@ -252,12 +254,22 @@ export function tryPlainFixedExchange(turns: DiscussionTurn[], confirmedIndianRu
   const introduction="(?:(?:fine|okay|ok),?\\s+)?i\\s+(?:will|can)\\s+(?:lend|give)\\s+you\\s+";
   const direct=new RegExp("^"+introduction+money+"\\s+(?:and|then)\\s+you\\s+(?:will\\s+)?(?:return|repay|pay\\s+back)\\s+(?:me\\s+)?"+money+"\\s+(?:in|after)\\s+"+period+"[.!?]?$","iu");
   const exchange=new RegExp("^"+introduction+money+"\\s*[,;]?\\s+but\\s+i\\s+want\\s+"+money+"\\s+(?:in return|when you return)[.!]\\s*(?:okay|ok|fine)[,.]?\\s+i\\s+(?:will|'ll)\\s+(?:return|give(?:\\s+you)?(?:\\s+back)?|pay\\s+back)\\s+(?:you\\s+)?(?:(₹?\\s*\\d+(?:,\\d{2,3})*(?:\\.\\d{1,2})?)(?:\\s+rupees?)?|your ask)\\s+(?:in|after)\\s+"+period+"[.!?]?$","iu");
-  const m=direct.exec(text), e=m?null:exchange.exec(text);
-  if(!m&&!e)return null;
+  // A common recognizer output omits punctuation and renders "in return"
+  // as "and return". A calendar-relative deadline is deliberately left open.
+  const calendarExchange=new RegExp("^"+introduction+money+"\\s*[,;]?\\s+but\\s+i\\s+want\\s+"+money+"\\s+(?:in return|and return|when you return)[.!]?\\s*(?:okay|ok|fine)[,.]?\\s+i\\s+(?:will|'ll)\\s+(?:return|give(?:\\s+you)?(?:\\s+back)?|pay\\s+back)\\s+(?:you\\s+)?"+money+"\\s+by\\s+(?:the\\s+)?end\\s+of\\s+(?:the|this|next)\\s+week[.!?]?$","iu");
+  const m=direct.exec(text), e=m?null:exchange.exec(text), c=m||e?null:calendarExchange.exec(text);
+  if(!m&&!e&&!c)return null;
   const amount=(raw:string)=>{const p=parseNumber(raw);return p.status==='valid'?p.paise:undefined;};
-  const principal=amount((m??e)![1]), total=amount((m??e)![2]);
+  const principal=amount((m??e??c)![1]), total=amount((m??e??c)![2]);
   if(principal===undefined||total===undefined||principal<10000||principal>1000000000||total<principal)return null;
-  if(e?.[3] && amount(e[3])!==total)return null;
+  if((e?.[3] && amount(e[3])!==total)||(c?.[3]&&amount(c[3])!==total))return null;
+  if(c){
+    const u=createEmptyUnderstanding();
+    u.segments=turns.map(t=>t.text);
+    u.terms={principalPaise:principal,fixedRepaymentPaise:total,rateBps:0,ratePeriod:'none',method:'none'};
+    u.durationHint='end_of_week';
+    return u;
+  }
   const duration=(m?m[3]:e![4]);
   const days=parseDayDuration(duration);
   const months=days===undefined?parseNumber(duration.replace(/\s+months?$/iu,''),{expectedField:'durationMonths'}):undefined;
