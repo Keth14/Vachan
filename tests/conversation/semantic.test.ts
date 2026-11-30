@@ -226,3 +226,25 @@ it('keeps one week from an implied repayment rather than asking for the amount o
   expect(applyDirectAnswer(incomplete,'durationMonths','7 days')?.terms.durationDays).toBe(7);
   expect(applyDirectAnswer(incomplete,'durationMonths','7 months')?.terms.durationMonths).toBe(7);
 });
+
+describe('Natural sentence boundaries in a fixed loan offer', () => {
+  it.each([
+    [['I will lend you 2500 rupees. You return me 3000 in a week.']],
+    [['I will lend you 2500 rupees.', 'You return me 3000 in a week.']],
+    [['I will lend you 2500 rupees; you return me back 3000 in a week.']],
+  ])('keeps all stated terms without asking for them again', (segments: string[]) => {
+    const u = tryPlainFixedExchange(segments.map(text => ({ text })))!;
+    expect(u.terms).toMatchObject({principalPaise:250000,fixedRepaymentPaise:300000,durationMonths:0,durationDays:7});
+    expect(u.disbursementStatus).toBeUndefined();
+    const named = applyDirectAnswer(applyDirectAnswer(u,'parties','Philip')!,'parties_borrower','Kiran')!;
+    expect(getNextClarificationQuestion(named,'en')?.target).toBe('disbursement');
+  });
+  it.each([
+    'I will lend you 2500 rupees. You return me 3000 in a week if you work for me.',
+    'I will lend you 2500 rupees. You return me 3000 in a week?',
+    'I will lend you 2500 rupees. You return me 3000 in a week. Or 3500.',
+    'I will lend you 2500 rupees. You return me 3000 in a week. Pledge your bike.',
+  ])('does not fast-path ambiguous or additional terms: %s', text => {
+    expect(tryPlainFixedExchange([{text}])).toBeNull();
+  });
+});
