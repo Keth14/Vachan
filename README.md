@@ -4,6 +4,30 @@
 
 Vachan (वचन) is a voice-first app for the *India Runs on Voice* hackathon (Scaler x Wispr). Two people talk about a personal loan out loud. Vachan listens, builds the agreement, points out missing or unclear terms, reads it back, collects separate confirmations from both people, and produces a signed record anyone can verify later. No reading or typing is required (a typed fallback exists).
 
+## The idea
+
+Most informal money in India is agreed by word of mouth: a farmer lends seed money to a neighbour, a shopkeeper gives goods on credit. Nothing is written down, and months later the two people remember different amounts, dates and conditions. Writing it down is not an option when one or both cannot read, and an app with forms is useless to them.
+
+**Vachan's idea: nobody fills anything in. Two people just talk, the way they already do, in their own language, on a basic phone.**
+
+1. Vachan **listens to the conversation between the two people**, not to commands.
+2. It **works out the agreement itself**: who lends, who borrows, how much, what comes back, by when.
+3. It **notices what was not said**: no repayment date, unclear interest, money not yet received, two different versions of the same amount. Then it asks aloud, in plain words, until both people have heard and agreed to the same thing.
+4. It **reads the final agreement back** and each person confirms by voice, separately.
+5. Both keep a **tamper-evident signed record** that either of them, or anyone they trust, can check later without Vachan.
+
+## What exists today vs. the full vision
+
+| | Built in this repo | Not yet built |
+|---|---|---|
+| Listen to a two-person conversation and extract terms | Yes: continuous listening, whole-conversation interpretation (local model), rule-based fallback | Reliable natural Hindi/Hinglish and regional languages; works on very low-end phones |
+| Detect missing or conflicting details and ask aloud | Yes: principal, repayment, period, receipt of money, conflicts | Wider term coverage (instalments, collateral, in-kind loans, witnesses) |
+| Spoken read-back and separate voice confirmation | Yes | Confirmation tied to who actually spoke (speaker separation is experimental) |
+| Signed, independently verifiable record | Yes: SHA-256 + ECDSA P-256, offline verifier | Sharing the record by WhatsApp/SMS, key custody for non-technical users |
+| Works for people who cannot read | Voice-first flow; typed fallback; one text correction for names | Fully voice-only operation end to end, tested with real farmers |
+
+This repository is a **working prototype of the core loop**, not the finished product. It has not been tested with real farmers or on basic phones, and microphone accuracy varies.
+
 ## 1. Quick start (Docker, no API keys)
 
 Install Git and Docker Desktop (or Docker Engine with Compose), then:
