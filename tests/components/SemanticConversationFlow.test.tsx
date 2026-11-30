@@ -246,3 +246,28 @@ it('offers an explicit guided recovery after a model failure without fabricating
   speech.speak('yes');speech.speak('yes');
   await screen.findByText('Your agreement record is sealed');
 });
+
+it('keeps spoken-word loan amounts from the latest recording after an explicit short readback',async()=>{
+  const speech=mockSpeech();
+  const fetcher=vi.fn(async(url:string)=>{if(url==='/api/status')return ok({mode:'local'});throw Error('unnecessary model call');});
+  vi.stubGlobal('fetch',fetcher);
+  render(<App/>);
+  fireEvent.click(screen.getByRole('button',{name:'Start a conversation'}));
+  await screen.findByText('Conversation AI · local model');
+  fireEvent.click(screen.getByText('Borrower agrees'));fireEvent.click(screen.getByText('Lender agrees'));
+  speech.speak("case and so I'll give you the two thousand you've asked for but I want three thousand in return. Okay, I will give you three thousand by next week.");
+  fireEvent.click(screen.getByText('Done talking →'));
+  expect(speech.prompts.at(-1)).toContain('two thousand rupees lent');
+  expect(speech.prompts.at(-1)).toContain('three thousand rupees returned');
+  expect(speech.prompts.at(-1)).toContain('no other conditions');
+  fireEvent.click(screen.getByRole('button',{name:'Yes',exact:true}));
+  speech.speak('Jack');speech.speak('Chloe');
+  expect(speech.prompts.at(-1)).toContain('How many days');
+  speech.speak('seven days');
+  fireEvent.click(screen.getByRole('button',{name:'Yes',exact:true}));
+  expect(screen.getByText('I am Chloe — I agree')).toBeDefined();
+  speech.speak('yes');speech.speak('yes');
+  await screen.findByText('Your agreement record is sealed');
+  expect(screen.getAllByText('₹3,000').length).toBeGreaterThan(0);
+  expect(fetcher.mock.calls.every(c=>c[0]==='/api/status')).toBe(true);
+});

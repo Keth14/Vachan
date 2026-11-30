@@ -283,3 +283,42 @@ export function tryPlainFixedExchange(turns: DiscussionTurn[], confirmedIndianRu
 export function hasForeignCurrency(text:string):boolean {
   return /[$€£¥]|\b(?:dollars?|euros?|pounds?|usd|eur|gbp|yen)\b/iu.test(text);
 }
+
+/** Extract candidate amounts, NOT settled terms. A person must explicitly
+ * confirm this proposed pair of amounts and absence of other conditions
+ * before it can enter the agreement. Never guess relative calendar dates. */
+export function proposeFixedAmounts(turns: DiscussionTurn[]): ConversationUnderstanding | null {
+  if (!turns.length || turns.some(t=>t.question)) return null;
+  const text=turns.map(t=>t.text).join(' ').replace(/[’]/g,"'").replace(/\s+/g,' ').trim();
+  if(hasForeignCurrency(text)||/\b(?:not|never|or|maybe|might|unless|if|every|each|per|percent|percentage|instalments?|installments?|collateral|pledge|instead|don't|won't|can't|half)\b|%|नहीं|या|प्रतिशत/iu.test(text))return null;
+  // Bound the capture to the words that the number engine actually accepts.
+  // A context anchor must immediately precede a number; no first-number-wins.
+  const numbersAfter=(pattern:RegExp):number[]=>{
+    const result:number[]=[];
+    for(const m of text.matchAll(pattern)){
+      const rest=text.slice(m.index!+m[0].length).trim();
+      const words=rest.split(/\s+/u).slice(0,12);
+      let best:number|undefined;
+      for(let n=1;n<=words.length;n++){
+        const raw=words.slice(0,n).join(' ').replace(/[.!?;:।]+$/u,'').replace(/,$/u,'');
+        const p=parseNumber(raw);
+        if(p.status==='valid'&&p.paise!==undefined)best=p.paise;
+      }
+      if(best!==undefined)result.push(best);
+    }
+    return result;
+  };
+  // Only use a first-person offer followed by a repayment demand; any
+  // additional repayment amount must agree. Other wording goes to the model.
+  const offer=/\bi(?:\s+(?:will|can)|'ll)\s+(?:give|lend)\s+you\s+(?:the\s+)?/giu;
+  const demand=/\b(?:but\s+)?i\s+(?:want|need|expect)\s+/giu;
+  const principals=numbersAfter(offer), demands=numbersAfter(demand);
+  if(principals.length<2||demands.length!==1)return null;
+  const principal=principals[0],total=demands[0];
+  if(principals.slice(1).some(v=>v!==total)||principal<10000||principal>1000000000||total<principal)return null;
+  const u=createEmptyUnderstanding();
+  u.segments=turns.map(t=>t.text);
+  u.terms={principalPaise:principal,fixedRepaymentPaise:total,rateBps:0,ratePeriod:'none',method:'none'};
+  if(/\b(?:by\s+next\s+week|by\s+(?:the\s+)?end\s+of\s+(?:the|this|next)\s+week)\b/iu.test(text))u.durationHint='end_of_week';
+  return u;
+}

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { decodeProposal, getInterpreterMode, interpretDiscussion, applyDirectAnswer, retainClarifiedFacts, tryPlainFixedExchange, hasForeignCurrency, type DiscussionTurn } from '../../src/engines/conversation/semantic';
+import { decodeProposal, getInterpreterMode, interpretDiscussion, applyDirectAnswer, retainClarifiedFacts, tryPlainFixedExchange, proposeFixedAmounts, hasForeignCurrency, type DiscussionTurn } from '../../src/engines/conversation/semantic';
 import { getNextClarificationQuestion } from '../../src/engines/conversation/understanding';
 import { calculateFinance } from '../../src/engines/finance/finance';
 
@@ -202,4 +202,18 @@ it('keeps both exact amounts from the unpunctuated screen-recording transcript w
   expect(u?.durationHint).toBe('end_of_week');
   expect(tryPlainFixedExchange([{text:t[0].text+' if you work for me'}])).toBeNull();
   expect(tryPlainFixedExchange([{text:t[0].text.replace('give you 3,000','give you 3,500')}])).toBeNull();
+});
+
+describe('Provisional amount recovery from spoken words',()=>{
+  it('recognizes the two amounts from a noisy transcript without guessing a date',()=>{
+    const t=[{text:"case and so I'll give you the two thousand you've asked for but I want three thousand in return. Okay, I will give you three thousand by next week."}];
+    const p=proposeFixedAmounts(t);
+    expect(p?.terms).toMatchObject({principalPaise:200000,fixedRepaymentPaise:300000,rateBps:0});
+    expect(p?.durationHint).toBe('end_of_week');
+    expect(p?.terms.durationDays).toBeUndefined();
+    expect(p?.parties).toEqual({});
+  });
+  it('does not propose conflicting, conditional or foreign-currency amounts',()=>{
+    for(const text of ["I'll give you two thousand but I want three thousand in return. I will give you four thousand next week.","I'll give you two thousand but I want three thousand in return if you work for me. I will give you three thousand.","I'll give you two thousand dollars but I want three thousand in return. I will give you three thousand."])expect(proposeFixedAmounts([{text}])).toBeNull();
+  });
 });
