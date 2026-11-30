@@ -705,7 +705,16 @@ export const VoiceConversationFlow: React.FC<Props> = ({
       isPausedRef.current=false;
       setIsPaused(false);
       if (modeRef.current !== 'basic') analyzeDiscussion();
-      else advanceAfterUnderstanding(understandingRef.current);
+      else {
+        // Basic mode must recognize the same fully understood, bounded exchange
+        // as AI mode. Use the entire transcript, not isolated ASR fragments.
+        const previous = understandingRef.current;
+        const quick = tryPlainFixedExchange(previous.segments.map(text => ({ text })));
+        const next = quick ?? previous;
+        understandingRef.current = next;
+        setUnderstanding(next);
+        advanceAfterUnderstanding(next);
+      }
     });
   };
 
