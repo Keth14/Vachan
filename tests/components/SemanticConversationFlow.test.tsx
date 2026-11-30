@@ -63,7 +63,7 @@ describe('Model mode: ordinary conversation rather than financial form',()=>{
     await screen.findByText('I am Ravi — I agree');
     expect(requests[1].turns.at(-1)).toMatchObject({text:'He already handed me the complete amount.',question:expect.stringContaining('received the money')});
     expect(speech.prompts.at(-1)).toContain('two thousand two hundred');
-    fireEvent.click(screen.getByText('Check repayment understanding'));
+    fireEvent.click(screen.getByText('Check the repayment amount'));
     speech.speak('I will return 2200 rupees');
     expect(speech.prompts.at(-1)).toContain('do you agree');
     speech.speak('yes');
@@ -187,4 +187,23 @@ it('asks before treating a foreign currency transcription as rupees',async()=>{
   expect(speech.prompts.at(-1)).toContain('exit without signing');
   expect(fetcher.mock.calls.every(c=>c[0]==='/api/status')).toBe(true);
   expect(screen.queryByText('Your agreement record is sealed')).toBeNull();
+});
+
+it('corrects a dollar-sign recognition error only after explicit INR confirmation, without another AI call',async()=>{
+  const speech=mockSpeech();
+  const fetcher=vi.fn(async(url:string)=>{if(url==='/api/status')return ok({mode:'local'});throw Error('unnecessary model request');});
+  vi.stubGlobal('fetch',fetcher);
+  render(<App/>);
+  fireEvent.click(screen.getByRole('button',{name:'Start a conversation'}));
+  await screen.findByText('Conversation AI · local model');
+  fireEvent.click(screen.getByText('Borrower agrees'));fireEvent.click(screen.getByText('Lender agrees'));
+  speech.speak('Fine, I will lend you $2500, but I want $3000 in return. Okay, I will give you $3000 after a week.');
+  fireEvent.click(screen.getByText('Done talking →'));
+  expect(speech.prompts.at(-1)).toContain('Indian rupees');
+  speech.speak('yes');
+  expect(speech.prompts.at(-1)).toContain('Who is giving the money');
+  speech.speak('Kate');speech.speak('Spade. Spade.');speech.speak('yes');
+  expect(screen.getByText('I am Spade — I agree')).toBeDefined();
+  expect(speech.prompts.at(-1)).toContain('three thousand rupees');
+  expect(fetcher.mock.calls.every(c=>c[0]==='/api/status')).toBe(true);
 });

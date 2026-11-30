@@ -608,6 +608,7 @@ export function getNextClarificationQuestion(
  */
 export function buildSpokenAgreementSummary(params: {
   lang: 'hi' | 'en';
+  compact?: boolean;
   lenderName: string;
   borrowerName: string;
   principalPaise: number;
@@ -632,6 +633,18 @@ export function buildSpokenAgreementSummary(params: {
     durationMonths,
     disbursementStatus,
   } = params;
+
+  if(params.compact){
+    const duration=repaymentDuration(durationMonths,params.durationDays,lang);
+    const loan=amountToWords(principalPaise,lang), total=amountToWords(totalPaise,lang);
+    const received=disbursementStatus==='received_in_full';
+    if(lang==='hi'){
+      const rate=params.fixedRepaymentPaise!==undefined?'वापसी की रकम तय है, अलग ब्याज दर नहीं।':rateBps===0?'ब्याज नहीं।':`ब्याज ${rateBps/100} प्रतिशत ${ratePeriod==='month'?'महीने':'साल'} का, ${method==='simple'?'साधारण':'मासिक चक्रवृद्धि'}।`;
+      return `${lenderName} ने ${borrowerName} को ${loan} उधार देने पर सहमति दी है। पूरा पैसा मिलने के ${duration} बाद एक बार में ${total} लौटाने हैं। ${received?'पूरा पैसा मिल गया है।':'पैसा अभी नहीं मिला।'} ${rate}`;
+    }
+    const rate=params.fixedRepaymentPaise!==undefined?'Fixed total, no separate interest rate.':rateBps===0?'No interest.':`Interest is ${rateBps/100} percent per ${ratePeriod}, ${method==='simple'?'simple':'compounded monthly'}.`;
+    return `${lenderName} lends ${borrowerName} ${loan}. Repay ${total} in one payment ${duration} after receiving the full amount. ${received?'Money received.':'Money not yet received.'} ${rate}`;
+  }
 
   if (lang === 'hi') {
     const interestLine =

@@ -240,9 +240,12 @@ export function retainClarifiedFacts(previous: ConversationUnderstanding, propos
 /** Fast, deliberately narrow path: the entire discussion must match an
  * uncomplicated fixed-total exchange. Any extra condition or ambiguity goes
  * to the general semantic interpreter. Never infer missing receipt or names. */
-export function tryPlainFixedExchange(turns: DiscussionTurn[]): ConversationUnderstanding | null {
+export function tryPlainFixedExchange(turns: DiscussionTurn[], confirmedIndianRupees=false): ConversationUnderstanding | null {
   if (!turns.length || turns.some(t=>t.question)) return null;
-  const text=turns.map(t=>t.text).join(' ').trim().replace(/[’]/g,"'").replace(/\s+/g,' ');
+  let text=turns.map(t=>t.text).join(' ').trim().replace(/[’]/g,"'").replace(/\s+/g,' ');
+  // Only after explicit INR confirmation, correct a transcription currency symbol;
+  // no currency conversion, and the original transcript stays in the discussion.
+  if(confirmedIndianRupees)text=text.replace(/\$(?=\s*\d)/g,'₹');
   if (/[$€£]|\b(?:dollars?|euros?|pounds?|usd|eur|gbp)\b/iu.test(text)) return null;
   const money='(₹?\\s*\\d+(?:,\\d{2,3})*(?:\\.\\d{1,2})?)(?:\\s+rupees?)?';
   const period='((?:a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\\d+)\\s+(?:days?|weeks?|months?))';

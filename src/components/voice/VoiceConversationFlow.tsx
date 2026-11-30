@@ -348,6 +348,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
   };
 
   const advanceAfterUnderstanding = (nextU: ConversationUnderstanding) => {
+    if(currencyPendingRef.current)return;
     if (nextU.semanticIssue) {
       setStage('CLARIFY');
       setErrorMsg(null);
@@ -383,6 +384,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
       });
       const summary = buildSpokenAgreementSummary({
         lang: isHiRef.current ? 'hi' : 'en',
+        compact: modeRef.current !== 'basic',
         lenderName: nextU.parties.lenderName!,
         borrowerName: nextU.parties.borrowerName!,
         principalPaise: nextU.terms.principalPaise!,
@@ -440,7 +442,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
       return;
     }
     const lenAt = new Date().toISOString();
-    if (sealedOnceRef.current) return;
+    if (sealedOnceRef.current || currencyPendingRef.current) return;
     if (!borrowerConsent || !lenderConsent || !borrowerConfAtRef.current || stageRef.current !== 'CONFIRM_LENDER') { setErrorMsg('Both participants must confirm first.'); return; }
     let st = createInitialState(langTagRef.current, 'live');
     st = conversationReducer(st, {
@@ -533,7 +535,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
       durationMonths:u.terms.durationMonths!,durationDays:u.terms.durationDays,
     });
     const terms = buildSpokenAgreementSummary({
-      lang:isHiRef.current?'hi':'en',lenderName:u.parties.lenderName,borrowerName:u.parties.borrowerName,
+      lang:isHiRef.current?'hi':'en',compact:true,lenderName:u.parties.lenderName,borrowerName:u.parties.borrowerName,
       principalPaise:u.terms.principalPaise!,totalPaise:fin.totalPaise,fixedRepaymentPaise:u.terms.fixedRepaymentPaise,
       rateBps:u.terms.rateBps!,ratePeriod:u.terms.ratePeriod!,method:u.terms.method!,
       durationMonths:u.terms.durationMonths!,durationDays:u.terms.durationDays,disbursementStatus:u.disbursementStatus!,
@@ -546,7 +548,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
 
   // Every model call uses the full discussion, including the actual preceding
   // questions. No per-utterance regex parsing in model mode.
-  const analyzeDiscussion = () => {
+  const analyzeDiscussion = (afterCurrencyConfirmation = false) => {
     if (modeRef.current === 'basic' || analysisRef.current) return;
     if (!discussionRef.current.length) {
       advanceAfterUnderstanding(createEmptyUnderstanding());
@@ -558,9 +560,11 @@ export const VoiceConversationFlow: React.FC<Props> = ({
       speakPromptAndListen(isHiRef.current?'मैं सिर्फ़ भारतीय रुपये दर्ज करता हूँ। क्या सारी रकम भारतीय रुपये में है?':'I only record Indian rupees. Were all the amounts you mentioned in Indian rupees?', 'CLARIFY', true);
       return;
     }
-    if(stageRef.current==='LISTEN' && !correctionRef.current){
-      const quick=tryPlainFixedExchange(discussionRef.current);
+    const initialCurrencyClarification=afterCurrencyConfirmation && discussionRef.current.filter(t=>t.question).length===1 && Object.keys(understandingRef.current.terms).length===0 && !understandingRef.current.parties.lenderName && !understandingRef.current.parties.borrowerName;
+    if((stageRef.current==='LISTEN' || initialCurrencyClarification) && !correctionRef.current){
+      const quick=tryPlainFixedExchange(initialCurrencyClarification?discussionRef.current.filter(t=>!t.question):discussionRef.current,initialCurrencyClarification);
       if(quick){
+        quick.segments=discussionRef.current.map(t=>t.text);
         understandingRef.current=quick;
         setUnderstanding(quick);
         advanceAfterUnderstanding(quick);
@@ -636,7 +640,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
         currencyPendingRef.current=false;
         discussionRef.current.push({text,question:promptRef.current});
         currencyConfirmedThroughRef.current=discussionRef.current.length;
-        analyzeDiscussion();
+        analyzeDiscussion(true);
       }else{
         const msg=intent==='no'?(isHiRef.current?'यह वचन केवल भारतीय रुपये में बन सकता है। अगर रकम रुपये में नहीं है तो बाहर निकलें।':'This app only records Indian rupees. If the loan is in another currency, exit without signing.'):(isHiRef.current?'क्या सभी रकम भारतीय रुपये में हैं? हाँ या नहीं बोलें।':'Are all the amounts in Indian rupees? Say yes or no.');
         speakPromptAndListen(msg,'CLARIFY',true);
@@ -1162,7 +1166,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
             >
               {interpreterMode === 'basic' ? (isHi ? 'हाँ, सही है →' : 'Yes, correct →') : (isHi ? `मैं ${computedSummary.borrowerName} हूँ — सहमत हूँ` : `I am ${computedSummary.borrowerName} — I agree`)}
             </button>
-            {interpreterMode !== 'basic' && <button type="button" className="vachan-secondary-btn" disabled={orbState==='thinking'} onClick={handleBorrowerHandoffTap}>{isHi?'वापसी की रकम की जाँच करें':'Check repayment understanding'}</button>}
+            {interpreterMode !== 'basic' && <button type="button" className="vachan-secondary-btn" disabled={orbState==='thinking'} onClick={handleBorrowerHandoffTap}>{isHi?'वापसी की रकम की जाँच करें':'Check the repayment amount'}</button>}
             <button type="button" className="vachan-secondary-btn" disabled={orbState==='thinking'} onClick={askForCorrection}>{isHi?'कुछ गलत है':'Something is wrong'}</button>
           </div>
         )}

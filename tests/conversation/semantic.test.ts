@@ -184,3 +184,11 @@ describe('Quick fixed exchange without speculative AI latency',()=>{
     expect(applyDirectAnswer(u,'parties_borrower','Spade. Sam.')).toBeNull();
   });
 });
+
+it('uses an explicitly confirmed INR correction without altering the original transcript',()=>{
+  const t=[{text:'Fine, I will lend you $2500, but I want $3000 in return. Okay, I will give you $3000 after a week.'}];
+  expect(tryPlainFixedExchange(t)).toBeNull();
+  const u=tryPlainFixedExchange(t,true);
+  expect(u?.terms).toMatchObject({principalPaise:250000,fixedRepaymentPaise:300000,durationDays:7});
+  expect(u?.segments).toEqual([t[0].text]);
+});
