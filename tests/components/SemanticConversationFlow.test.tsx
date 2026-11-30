@@ -147,3 +147,44 @@ describe('Model mode: ordinary conversation rather than financial form',()=>{
   });
 
 });
+
+it('handles a simple one-week fixed agreement without a semantic-model request, then seals after two confirmations',async()=>{
+  const speech=mockSpeech();
+  const fetcher=vi.fn(async(url:string)=>{if(url==='/api/status')return ok({mode:'local'});throw Error('unnecessary model request');});
+  vi.stubGlobal('fetch',fetcher);
+  render(<App/>);
+  fireEvent.click(screen.getByRole('button',{name:'Start a conversation'}));
+  await screen.findByText('Conversation AI · local model');
+  fireEvent.click(screen.getByText('Borrower agrees'));fireEvent.click(screen.getByText('Lender agrees'));
+  speech.speak('I will lend you 2500 rupees and you return 3000 in a week');
+  fireEvent.click(screen.getByText('Done talking →'));
+  expect(speech.prompts.at(-1)).toContain('Who is giving the money');
+  speech.speak('Kate');
+  speech.speak('Spade. Spade.');
+  expect(speech.prompts.at(-1)).toContain('received the money');
+  speech.speak('yes');
+  expect(screen.getByText('I am Spade — I agree')).toBeDefined();
+  expect(speech.prompts.at(-1)).toContain('7 days');
+  speech.speak('yes');
+  expect(screen.getByText('I am Kate — I agree')).toBeDefined();
+  speech.speak('yes');
+  await screen.findByText('Your agreement record is sealed');
+  expect(screen.getAllByText('₹3,000').length).toBeGreaterThan(0);
+  expect(fetcher.mock.calls.every(c=>c[0]==='/api/status')).toBe(true);
+});
+it('asks before treating a foreign currency transcription as rupees',async()=>{
+  const speech=mockSpeech();
+  const fetcher=vi.fn(async(url:string)=>{if(url==='/api/status')return ok({mode:'local'});throw Error('unnecessary model request');});
+  vi.stubGlobal('fetch',fetcher);
+  render(<App/>);
+  fireEvent.click(screen.getByRole('button',{name:'Start a conversation'}));
+  await screen.findByText('Conversation AI · local model');
+  fireEvent.click(screen.getByText('Borrower agrees'));fireEvent.click(screen.getByText('Lender agrees'));
+  speech.speak('I will lend you $2500 and you return $3000 in a week');
+  fireEvent.click(screen.getByText('Done talking →'));
+  expect(speech.prompts.at(-1)).toContain('Indian rupees');
+  speech.speak('no');
+  expect(speech.prompts.at(-1)).toContain('exit without signing');
+  expect(fetcher.mock.calls.every(c=>c[0]==='/api/status')).toBe(true);
+  expect(screen.queryByText('Your agreement record is sealed')).toBeNull();
+});

@@ -26,7 +26,7 @@ import { readRepayment } from '../../engines/conversation/repayment';
 import { generateAgreementId } from '../../engines/trust/id';
 import type { ExportPackage } from '../../engines/trust/schema';
 import { SealedView } from '../agreement/SealedView';
-import { getInterpreterStatus, interpretDiscussion, applyDirectAnswer, retainClarifiedFacts, type DiscussionTurn, type InterpreterMode } from '../../engines/conversation/semantic';
+import { getInterpreterStatus, interpretDiscussion, applyDirectAnswer, retainClarifiedFacts, tryPlainFixedExchange, hasForeignCurrency, type DiscussionTurn, type InterpreterMode } from '../../engines/conversation/semantic';
 
 export type VoiceStage =
   | 'START'
@@ -97,6 +97,8 @@ export const VoiceConversationFlow: React.FC<Props> = ({
   const analysisRef = useRef<AbortController | null>(null);
   const promptRef = useRef('');
   const correctionRef = useRef(false);
+  const currencyPendingRef = useRef(false);
+  const currencyConfirmedThroughRef = useRef(0);
   const retryRef = useRef<() => void>(() => {});
 
   const sessionIdRef = useRef(`voice-${Date.now()}`);
@@ -550,6 +552,21 @@ export const VoiceConversationFlow: React.FC<Props> = ({
       advanceAfterUnderstanding(createEmptyUnderstanding());
       return;
     }
+    if (discussionRef.current.slice(currencyConfirmedThroughRef.current).some(t=>hasForeignCurrency(t.text))) {
+      currencyPendingRef.current=true;
+      setStage('CLARIFY');
+      speakPromptAndListen(isHiRef.current?'मैं सिर्फ़ भारतीय रुपये दर्ज करता हूँ। क्या सारी रकम भारतीय रुपये में है?':'I only record Indian rupees. Were all the amounts you mentioned in Indian rupees?', 'CLARIFY', true);
+      return;
+    }
+    if(stageRef.current==='LISTEN' && !correctionRef.current){
+      const quick=tryPlainFixedExchange(discussionRef.current);
+      if(quick){
+        understandingRef.current=quick;
+        setUnderstanding(quick);
+        advanceAfterUnderstanding(quick);
+        return;
+      }
+    }
     voiceCtrlRef.current?.invalidateContext();
     const controller = new AbortController();
     analysisRef.current = controller;
@@ -613,6 +630,19 @@ export const VoiceConversationFlow: React.FC<Props> = ({
     const curStage = stageRef.current;
     if (analysisRef.current || sealedOnceRef.current) return;
     if (curStage === 'LISTEN' || curStage === 'CLARIFY' || curStage === 'REVIEW') inputsRef.current[via] = true;
+    if(currencyPendingRef.current){
+      const intent=interpretConsent(text).intent;
+      if(intent==='yes' || /^(?:indian rupees|rupees|भारतीय रुपये|रुपये)[.!]?$/iu.test(text.trim())){
+        currencyPendingRef.current=false;
+        discussionRef.current.push({text,question:promptRef.current});
+        currencyConfirmedThroughRef.current=discussionRef.current.length;
+        analyzeDiscussion();
+      }else{
+        const msg=intent==='no'?(isHiRef.current?'यह वचन केवल भारतीय रुपये में बन सकता है। अगर रकम रुपये में नहीं है तो बाहर निकलें।':'This app only records Indian rupees. If the loan is in another currency, exit without signing.'):(isHiRef.current?'क्या सभी रकम भारतीय रुपये में हैं? हाँ या नहीं बोलें।':'Are all the amounts in Indian rupees? Say yes or no.');
+        speakPromptAndListen(msg,'CLARIFY',true);
+      }
+      return;
+    }
     if(curStage==='REVIEW' && interpretConsent(text).intent==='no'){
       if(modeRef.current!=='basic')discussionRef.current.push({text,question:promptRef.current});
       askForCorrection();return;
@@ -620,6 +650,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
 
     if (modeRef.current !== 'basic' && (curStage === 'LISTEN' || curStage === 'CLARIFY' || curStage === 'REVIEW' && interpretConsent(text).intent !== 'yes')) {
       discussionRef.current.push({ text, ...(curStage !== 'LISTEN' && promptRef.current ? { question: promptRef.current } : {}) });
+      if(curStage!=='LISTEN' && hasForeignCurrency(text)){analyzeDiscussion();return;}
       if (curStage === 'CLARIFY' && !correctionRef.current) {
         const q = getNextClarificationQuestion(understandingRef.current, isHiRef.current ? 'hi' : 'en');
         const direct = applyDirectAnswer(understandingRef.current,q?.target,text);

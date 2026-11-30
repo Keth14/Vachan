@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { decodeProposal, getInterpreterMode, interpretDiscussion, applyDirectAnswer, retainClarifiedFacts, type DiscussionTurn } from '../../src/engines/conversation/semantic';
+import { decodeProposal, getInterpreterMode, interpretDiscussion, applyDirectAnswer, retainClarifiedFacts, tryPlainFixedExchange, hasForeignCurrency, type DiscussionTurn } from '../../src/engines/conversation/semantic';
 import { getNextClarificationQuestion } from '../../src/engines/conversation/understanding';
 import { calculateFinance } from '../../src/engines/finance/finance';
 
@@ -161,5 +161,26 @@ describe('Regression from the November 30 real-user recording',()=>{
     const after=retainClarifiedFacts(previous,decodeProposal({principalRupees:{value:'2600',quote:'2600'}},[{text:'2600'}]));
     expect(after.pendingConflict).toMatchObject({field:'principalPaise',existingValue:250000,proposedValue:260000});
     expect(after.terms.principalPaise).toBe(250000);
+  });
+});
+
+describe('Quick fixed exchange without speculative AI latency',()=>{
+  it('accepts an entirely understood short exchange and keeps unknown names and receipt unknown',()=>{
+    const u=tryPlainFixedExchange([{text:'I will give you 2000 but i want 3000 when you return. ok i will give back your ask in a week'}])!;
+    expect(u.terms).toMatchObject({principalPaise:200000,fixedRepaymentPaise:300000,durationMonths:0,durationDays:7});
+    expect(u.parties).toEqual({});
+    expect(u.disbursementStatus).toBeUndefined();
+    expect(tryPlainFixedExchange([{text:'I will lend you 2500 rupees and you return 3000 after one week'}])?.terms.durationDays).toBe(7);
+  });
+  it('does not fast-path extra conditions, different amounts, foreign currency, or conditional proposals',()=>{
+    for(const text of ['I will lend you 2500 and you return 3000 in a week if you miss work','I will lend you 2500 but I want 3000 in return. Okay, I will give you 3200 after a week.','I will lend you $2500 and you return $3000 in a week','Maybe I will lend you 2500 and you return 3000 in a week','I will lend you 2500 and you return 3000 in a week. You must pledge your bike.']) expect(tryPlainFixedExchange([{text}])).toBeNull();
+    expect(hasForeignCurrency('$2500')).toBe(true);
+    expect(hasForeignCurrency('2500 dollars')).toBe(true);
+    expect(hasForeignCurrency('₹2500')).toBe(false);
+  });
+  it('accepts exactly repeated names without a model call, not two distinct names',()=>{
+    const u={segments:[],parties:{lenderName:'Kate'},terms:{}};
+    expect(applyDirectAnswer(u,'parties_borrower','Spade. Spade.')?.parties.borrowerName).toBe('Spade');
+    expect(applyDirectAnswer(u,'parties_borrower','Spade. Sam.')).toBeNull();
   });
 });

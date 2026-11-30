@@ -236,3 +236,35 @@ export function retainClarifiedFacts(previous: ConversationUnderstanding, propos
   if(previous.repaymentUnresolved&&proposal.terms.fixedRepaymentPaise===undefined&&proposal.terms.rateBps===undefined)next.repaymentUnresolved=true;
   return next;
 }
+
+/** Fast, deliberately narrow path: the entire discussion must match an
+ * uncomplicated fixed-total exchange. Any extra condition or ambiguity goes
+ * to the general semantic interpreter. Never infer missing receipt or names. */
+export function tryPlainFixedExchange(turns: DiscussionTurn[]): ConversationUnderstanding | null {
+  if (!turns.length || turns.some(t=>t.question)) return null;
+  const text=turns.map(t=>t.text).join(' ').trim().replace(/[’]/g,"'").replace(/\s+/g,' ');
+  if (/[$€£]|\b(?:dollars?|euros?|pounds?|usd|eur|gbp)\b/iu.test(text)) return null;
+  const money='(₹?\\s*\\d+(?:,\\d{2,3})*(?:\\.\\d{1,2})?)(?:\\s+rupees?)?';
+  const period='((?:a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\\d+)\\s+(?:days?|weeks?|months?))';
+  const introduction="(?:(?:fine|okay|ok),?\\s+)?i\\s+(?:will|can)\\s+(?:lend|give)\\s+you\\s+";
+  const direct=new RegExp("^"+introduction+money+"\\s+(?:and|then)\\s+you\\s+(?:will\\s+)?(?:return|repay|pay\\s+back)\\s+(?:me\\s+)?"+money+"\\s+(?:in|after)\\s+"+period+"[.!?]?$","iu");
+  const exchange=new RegExp("^"+introduction+money+"\\s*[,;]?\\s+but\\s+i\\s+want\\s+"+money+"\\s+(?:in return|when you return)[.!]\\s*(?:okay|ok|fine)[,.]?\\s+i\\s+(?:will|'ll)\\s+(?:return|give(?:\\s+you)?(?:\\s+back)?|pay\\s+back)\\s+(?:you\\s+)?(?:(₹?\\s*\\d+(?:,\\d{2,3})*(?:\\.\\d{1,2})?)(?:\\s+rupees?)?|your ask)\\s+(?:in|after)\\s+"+period+"[.!?]?$","iu");
+  const m=direct.exec(text), e=m?null:exchange.exec(text);
+  if(!m&&!e)return null;
+  const amount=(raw:string)=>{const p=parseNumber(raw);return p.status==='valid'?p.paise:undefined;};
+  const principal=amount((m??e)![1]), total=amount((m??e)![2]);
+  if(principal===undefined||total===undefined||principal<10000||principal>1000000000||total<principal)return null;
+  if(e?.[3] && amount(e[3])!==total)return null;
+  const duration=(m?m[3]:e![4]);
+  const days=parseDayDuration(duration);
+  const months=days===undefined?parseNumber(duration.replace(/\s+months?$/iu,''),{expectedField:'durationMonths'}):undefined;
+  if(days===undefined && months?.status!=='valid')return null;
+  const u=createEmptyUnderstanding();
+  u.segments=turns.map(t=>t.text);
+  u.terms={principalPaise:principal,fixedRepaymentPaise:total,rateBps:0,ratePeriod:'none',method:'none',durationMonths:days===undefined?months!.value:0,...(days!==undefined?{durationDays:days}:{})};
+  return u;
+}
+
+export function hasForeignCurrency(text:string):boolean {
+  return /[$€£¥]|\b(?:dollars?|euros?|pounds?|usd|eur|gbp|yen)\b/iu.test(text);
+}
