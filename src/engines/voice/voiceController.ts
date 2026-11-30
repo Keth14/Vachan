@@ -484,6 +484,16 @@ export class VoiceController {
       this.finishCallback = null;
       this.activeCapture = null;
       if(overlapPrompt)this.cancelSynthesisOnly();
+      // Local transcription failed or heard nothing. Do not leave the person stuck: switch this
+      // session to browser speech recognition when it exists (it also needs the microphone).
+      if (this.transcriptionEnabled && getSpeechRecognitionConstructor(this.win)) {
+        this.transcriptionEnabled = false;
+        this.emitDiag('stt_fallback_browser', '');
+        this.setState('idle');
+        if (callback) callback(false);
+        else this.startListening(context, options);
+        return;
+      }
       this.setState('error', 'Could not capture speech. Check the microphone and try again.');
       callback?.(false);
     });

@@ -84,7 +84,7 @@ export function captureAudio(win: any, opts: Options): CaptureHandle {
       recorder.onstop = async () => {
         release();
         if (settled) return;
-        if (!chunks.length || (observedFrames > 5 && voicedFrames < 2)) { fail('No speech captured'); return; }
+        if (!chunks.length || (observedFrames > 30 && voicedFrames === 0)) { fail('No speech captured'); return; }
         const type = recorder?.mimeType.split(';')[0] || chunks[0].type.split(';')[0] || 'audio/webm';
         const audio = new Blob(chunks, { type });
         chunks = [];
@@ -127,7 +127,7 @@ export function captureAudio(win: any, opts: Options): CaptureHandle {
             let sum = 0;
             for (const v of samples) sum += ((v - 128) / 128) ** 2;
             const rms = Math.sqrt(sum / samples.length);
-            if (rms >= 0.018) { voicedFrames++; lastVoice = Date.now(); }
+            if (rms >= 0.008) { voicedFrames++; lastVoice = Date.now(); }
             consecutiveVoice=rms>=0.035?consecutiveVoice+1:0;
             if(!notified&&consecutiveVoice>=3){notified=true;opts.onVoiceStart?.();}
             if (!opts.continuous && voicedFrames >= 3 && Date.now() - lastVoice >= 1600) finish();
