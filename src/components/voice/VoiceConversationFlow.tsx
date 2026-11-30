@@ -161,23 +161,18 @@ export const VoiceConversationFlow: React.FC<Props> = ({
     promptRef.current = promptText;
     const ctrl = voiceCtrlRef.current;
     if (!ctrl) return;
-    ctrl.speak(promptText, langTagRef.current, speedRef.current, () => {
+    const options={continuous,onEndedUnexpectedly:()=>{
+      if(stageRef.current==='LISTEN'&&!isPausedRef.current){
+        isPausedRef.current=true;setIsPaused(true);
+        setSpokenNotice(isHiRef.current?'माइक्रोफ़ोन रुक गया है। फिर सुनने के लिए बीच का बटन दबाएँ।':'Microphone paused. Tap the microphone to keep listening.');
+      }
+    }};
+    if(listenAfter&&!isPausedRef.current&&ctrl.isUsingTranscription()&&(targetStage==='LISTEN'||targetStage==='CLARIFY')&&!guidedPermissionRef.current&&!currencyPendingRef.current){
+      ctrl.speakAndListen(promptText,langTagRef.current,speedRef.current,makeContext(targetStage),options);
+    }else ctrl.speak(promptText, langTagRef.current, speedRef.current, () => {
       if (!listenAfter || isPausedRef.current || stageRef.current !== targetStage) return;
       if (!ctrl.getCapabilities().canUseRecognition) return;
-      ctrl.startListening(makeContext(targetStage), {
-        continuous,
-        onEndedUnexpectedly: () => {
-          if (stageRef.current === 'LISTEN' && !isPausedRef.current) {
-            isPausedRef.current = true;
-            setIsPaused(true);
-            setSpokenNotice(
-              isHiRef.current
-                ? 'माइक्रोफ़ोन रुक गया है। फिर सुनने के लिए बीच का बटन दबाएँ।'
-                : 'Microphone paused. Tap the microphone to keep listening.'
-            );
-          }
-        },
-      });
+      ctrl.startListening(makeContext(targetStage),options);
     });
   };
 
@@ -573,8 +568,9 @@ export const VoiceConversationFlow: React.FC<Props> = ({
     setStage('CLARIFY');
     const lang=isHiRef.current?'hi':'en';
     const loan=proposal?.terms.principalPaise, total=proposal?.terms.fixedRepaymentPaise;
+    const term=proposal?.terms.durationDays!==undefined ? (lang==='hi'?` ${proposal.terms.durationDays} दिन बाद`:` after ${proposal.terms.durationDays} days`) : '';
     const prompt=loan!==undefined && total!==undefined
-      ? (isHiRef.current ? `मैंने ${amountToWords(loan,lang)} उधार और कुल ${amountToWords(total,lang)} एक बार में वापस सुना। क्या यही तय है, बिना दूसरी शर्तों के?` : `I heard ${amountToWords(loan,lang)} lent and ${amountToWords(total,lang)} returned once. Is that right, with no other conditions?`)
+      ? (isHiRef.current ? `मैंने ${amountToWords(loan,lang)} उधार और कुल ${amountToWords(total,lang)} एक बार में${term} वापस सुना। क्या यही तय है, बिना दूसरी शर्तों के?` : `I heard ${amountToWords(loan,lang)} lent and ${amountToWords(total,lang)} returned once${term}. Is that right, with no other conditions?`)
       : (isHiRef.current?'क्या तय रकम एक बार में लौटानी है, बिना दूसरी शर्तों के?':'Is this a loan with one fixed repayment and no other conditions?');
     speakPromptAndListen(prompt+(isHiRef.current?' हाँ या नहीं।':' Say yes or no.'),'CLARIFY',true);
   };
@@ -727,6 +723,9 @@ export const VoiceConversationFlow: React.FC<Props> = ({
       }
       if (curStage !== 'LISTEN') {
         if(guidedRef.current&&!correctionRef.current){
+          if(getNextClarificationQuestion(understandingRef.current,language)?.target==='durationMonths' && /^\s*\d+\s*[.!]?\s*$/u.test(text)){
+            speakPromptAndListen(isHiRef.current?'दिन या महीने? संख्या के साथ इकाई बताइए।':'Days, weeks, or months? Say the number and the unit.','CLARIFY',true);return;
+          }
           const msg=isHiRef.current?'कृपया सिर्फ़ पूछी गई जानकारी बताइए।':'Please answer just that question. ';
           speakPromptAndListen(msg+promptRef.current.replace(/^(?:Please answer just that question\. )+/u,''),'CLARIFY',true);
         }else analyzeDiscussion();
@@ -953,6 +952,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
     const ctrl = voiceCtrlRef.current;
     if (!ctrl || ctrl.getState() !== 'speaking') return;
     ctrl.stopSpeaking();
+    if(ctrl.getState()==='listening')return;
     if (!analysisRef.current && !analysisFailed && !isPausedRef.current && ['LISTEN', 'CLARIFY', 'REVIEW', 'COMPREHENSION', 'CONFIRM_BORROWER', 'CONFIRM_LENDER'].includes(stageRef.current)) {
       ctrl.startListening(makeContext(stageRef.current), { continuous: stageRef.current === 'LISTEN' });
     }

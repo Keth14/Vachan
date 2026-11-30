@@ -217,3 +217,12 @@ describe('Provisional amount recovery from spoken words',()=>{
     for(const text of ["I'll give you two thousand but I want three thousand in return. I will give you four thousand next week.","I'll give you two thousand but I want three thousand in return if you work for me. I will give you three thousand.","I'll give you two thousand dollars but I want three thousand in return. I will give you three thousand."])expect(proposeFixedAmounts([{text}])).toBeNull();
   });
 });
+
+it('keeps one week from an implied repayment rather than asking for the amount or defaulting to seven months',()=>{
+  const u=proposeFixedAmounts([{text:'I will lend you 2,000 but I want 3,000 in return I will return after a week'}]);
+  expect(u?.terms).toMatchObject({principalPaise:200000,fixedRepaymentPaise:300000,durationMonths:0,durationDays:7});
+  const incomplete={segments:[],parties:{},terms:{principalPaise:200000,fixedRepaymentPaise:300000,rateBps:0,ratePeriod:'none' as const,method:'none' as const}};
+  expect(applyDirectAnswer(incomplete,'durationMonths','7')).toBeNull();
+  expect(applyDirectAnswer(incomplete,'durationMonths','7 days')?.terms.durationDays).toBe(7);
+  expect(applyDirectAnswer(incomplete,'durationMonths','7 months')?.terms.durationMonths).toBe(7);
+});

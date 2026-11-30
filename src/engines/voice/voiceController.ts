@@ -30,7 +30,7 @@ export interface VoiceContextBinding {
 export interface VoiceControllerCallbacks {
   onStateChange: (state: VoiceOrbState, errorMsg?: string) => void;
   onInterimTranscript: (text: string) => void;
-  onFinalTranscript: (text: string, context: VoiceContextBinding) => void;
+  onFinalTranscript: (text: string, context: VoiceContextBinding, turns?: {speaker?:string;text:string}[]) => void;
   onFallbackToTyped: (reason: VoiceUnavailableReason) => void;
   onMissingVoiceOnce: (lang: 'hi-IN' | 'en-IN') => void;
   onDiagnostic?: (event: string, detail?: string) => void;
@@ -115,11 +115,11 @@ export class VoiceController {
 
   stopSpeaking(): void {
     if (this.disposed) return;
-    this.generationToken++;
+    if(!this.activeCapture)this.generationToken++;
     this.cancelSynthesisOnly();
     this.emitDiag('stop_speaking');
     if (this.state === 'speaking') {
-      this.setState(this.capabilities.canUseRecognition ? 'idle' : 'unavailable');
+      this.setState(this.activeCapture?'listening':this.capabilities.canUseRecognition ? 'idle' : 'unavailable');
     }
   }
 
@@ -220,9 +220,7 @@ export class VoiceController {
 
     if (this.transcriptionEnabled && this.state === 'thinking') return;
     if (this.state === 'speaking') {
-      this.generationToken++;
-      this.cancelSynthesisOnly();
-      this.setState('idle');
+      this.stopSpeaking();
       return;
     }
 
@@ -453,16 +451,19 @@ export class VoiceController {
     launchAttempt();
   }
 
-  private startRecordedListening(context: VoiceContextBinding, options?: { continuous?: boolean; onEndedUnexpectedly?: () => void }): void {
-    this.generationToken++;
+  private startRecordedListening(context: VoiceContextBinding, options?: { continuous?: boolean; onEndedUnexpectedly?: () => void }, overlapPrompt=false): void {
+    if(!overlapPrompt)this.generationToken++;
     const token = this.generationToken;
     this.abortRecognitionOnly();
-    this.cancelSynthesisOnly();
+    if(!overlapPrompt)this.cancelSynthesisOnly();
     this.activeContext = { ...context };
-    this.setState('thinking');
+    if(!overlapPrompt)this.setState('thinking');
+    let speakerTurns:{speaker?:string;text:string}[]|undefined;
     const capture = captureAudio(this.win, {
       continuous: Boolean(options?.continuous),
-      onReady: () => { if (token === this.generationToken && !this.disposed) this.setState('listening'); },
+      onReady: () => { if (token === this.generationToken && !this.disposed && (!overlapPrompt||this.state!=='speaking')) this.setState('listening'); },
+      onVoiceStart: () => { if(overlapPrompt&&token===this.generationToken&&!this.disposed&&this.state==='speaking'){this.cancelSynthesisOnly();this.setState('listening');} },
+      onSpeakerTurns: turns => {speakerTurns=turns;},
       onProcessing: () => { if (token === this.generationToken && !this.disposed) this.setState('thinking'); },
     });
     this.activeCapture = capture;
@@ -472,7 +473,8 @@ export class VoiceController {
       this.finishCallback = null;
       this.activeCapture = null;
       this.setState('idle');
-      this.callbacks.onFinalTranscript(text, { ...context });
+      if(speakerTurns)this.callbacks.onFinalTranscript(text,{...context},speakerTurns);
+      else this.callbacks.onFinalTranscript(text, { ...context });
       if (token !== this.generationToken || this.disposed) return;
       if (callback) callback(true);
       else if (options?.continuous) options.onEndedUnexpectedly?.();
@@ -481,9 +483,17 @@ export class VoiceController {
       const callback = this.finishCallback;
       this.finishCallback = null;
       this.activeCapture = null;
+      if(overlapPrompt)this.cancelSynthesisOnly();
       this.setState('error', 'Could not capture speech. Check the microphone and try again.');
       callback?.(false);
     });
+  }
+
+  /** Echo-cancelled capture during non-confirmation prompts. Never enable during consent or signing readback. */
+  speakAndListen(text:string,lang:'hi-IN'|'en-IN',speed:ReadingSpeed,context:VoiceContextBinding,options:{continuous?:boolean;onEndedUnexpectedly?:()=>void}):void {
+    if(!this.transcriptionEnabled){this.speak(text,lang,speed,()=>this.startListening(context,options));return;}
+    this.speak(text,lang,speed,()=>{if(this.activeCapture&&this.state==='idle')this.setState('listening');});
+    this.startRecordedListening(context,options,true);
   }
 
   /** Finish without losing the last phrase; do not accept unfinalized interim speech. */

@@ -271,3 +271,23 @@ it('keeps spoken-word loan amounts from the latest recording after an explicit s
   expect(screen.getAllByText('₹3,000').length).toBeGreaterThan(0);
   expect(fetcher.mock.calls.every(c=>c[0]==='/api/status')).toBe(true);
 });
+
+it('keeps all three financial facts in the latest recording without another AI request',async()=>{
+  const speech=mockSpeech();
+  const fetcher=vi.fn(async(url:string)=>{if(url==='/api/status')return ok({mode:'local'});throw Error('unnecessary model call');});
+  vi.stubGlobal('fetch',fetcher);
+  render(<App/>);
+  fireEvent.click(screen.getByRole('button',{name:'Start a conversation'}));
+  await screen.findByText('Conversation AI · local model');
+  fireEvent.click(screen.getByText('Borrower agrees'));fireEvent.click(screen.getByText('Lender agrees'));
+  speech.speak('I will lend you 2,000 but I want 3,000 in return I will return after a week');
+  fireEvent.click(screen.getByText('Done talking →'));
+  expect(speech.prompts.at(-1)).toContain('after 7 days');
+  speech.speak('yes');speech.speak('Rose');speech.speak('Jack');
+  expect(speech.prompts.at(-1)).toContain('Has Jack received');
+  speech.speak('yes');
+  expect(screen.getByText('I am Jack — I agree')).toBeDefined();
+  expect(speech.prompts.at(-1)).toContain('7 days');
+  expect(speech.prompts.at(-1)).not.toContain('7 months');
+  expect(fetcher.mock.calls.every(c=>c[0]==='/api/status')).toBe(true);
+});

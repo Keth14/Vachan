@@ -7,6 +7,8 @@ interface Options {
   continuous: boolean;
   onReady: () => void;
   onProcessing: () => void;
+  onVoiceStart?: () => void;
+  onSpeakerTurns?: (turns: {speaker?:string;text:string}[]) => void;
 }
 
 /** In-memory audio only; tracks are released before the transcription request. */
@@ -94,6 +96,7 @@ export function captureAudio(win: any, opts: Options): CaptureHandle {
           const data = await r.json();
           if (typeof data?.text !== 'string' || !data.text.trim() || data.text.length > 12000) throw Error('No speech captured');
           if (settled) return;
+          if(Array.isArray(data.turns)){const turns=data.turns.filter((t:unknown):t is {speaker?:string;text:string}=>!!t&&typeof t==='object'&&typeof (t as any).text==='string'&&!!(t as any).text.trim()&&((t as any).speaker===undefined||typeof (t as any).speaker==='string'));if(turns.length)opts.onSpeakerTurns?.(turns);}
           settled = true;
           if (requestDeadline) clearTimeout(requestDeadline);
           resolveResult(data.text.trim());
@@ -116,6 +119,7 @@ export function captureAudio(win: any, opts: Options): CaptureHandle {
           void audioContext.resume().catch(() => {});
           const samples = new Uint8Array(analyser.fftSize);
           let lastVoice = Date.now();
+          let consecutiveVoice=0, notified=false;
           monitor = setInterval(() => {
             if (settled || finishing || audioContext.state !== 'running') return;
             observedFrames++;
@@ -124,6 +128,8 @@ export function captureAudio(win: any, opts: Options): CaptureHandle {
             for (const v of samples) sum += ((v - 128) / 128) ** 2;
             const rms = Math.sqrt(sum / samples.length);
             if (rms >= 0.018) { voicedFrames++; lastVoice = Date.now(); }
+            consecutiveVoice=rms>=0.035?consecutiveVoice+1:0;
+            if(!notified&&consecutiveVoice>=3){notified=true;opts.onVoiceStart?.();}
             if (!opts.continuous && voicedFrames >= 3 && Date.now() - lastVoice >= 1600) finish();
           }, 100);
         } catch { /* Manual Done speaking remains available. */ }

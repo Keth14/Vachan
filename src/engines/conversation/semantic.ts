@@ -190,7 +190,10 @@ export function applyDirectAnswer(u: ConversationUnderstanding, target: Understa
   if (target === 'durationMonths' && u.terms.durationMonths === undefined) {
     const days=parseDayDuration(clean);
     if(days!==undefined){if(u.terms.rateBps!==0)return null;next.terms.durationMonths=0;next.terms.durationDays=days;return next;}
-    const p = parseNumber(clean.replace(/\s*(?:months?|महीने|महीना|mahine|mahina)$/iu,''),{expectedField:'durationMonths'});
+    // A number without a unit is not a repayment period. Never default to months.
+    const monthAnswer=clean.match(/^(.*?)\s+(?:months?|महीने|महीना|mahine|mahina)$/iu);
+    if(!monthAnswer)return null;
+    const p = parseNumber(monthAnswer[1],{expectedField:'durationMonths'});
     if(p.status !== 'valid')return null;
     next.terms.durationMonths=p.value;
     return next;
@@ -313,12 +316,17 @@ export function proposeFixedAmounts(turns: DiscussionTurn[]): ConversationUnders
   const offer=/\bi(?:\s+(?:will|can)|'ll)\s+(?:give|lend)\s+you\s+(?:the\s+)?/giu;
   const demand=/\b(?:but\s+)?i\s+(?:want|need|expect)\s+/giu;
   const principals=numbersAfter(offer), demands=numbersAfter(demand);
-  if(principals.length<2||demands.length!==1)return null;
+  const repayments=numbersAfter(/\bi(?:\s+(?:will|can)|'ll)\s+(?:return|repay|pay\s+back)\s+(?:you\s+|back\s+)*/giu);
+  const explicitReturn=/\bi(?:\s+(?:will|can)|'ll)\s+(?:return|repay|pay\s+back)\s+(?:in|after)\s+/iu.test(text);
+  if(!principals.length||demands.length!==1||(principals.length<2&&!repayments.length&&!explicitReturn))return null;
   const principal=principals[0],total=demands[0];
-  if(principals.slice(1).some(v=>v!==total)||principal<10000||principal>1000000000||total<principal)return null;
+  if([...principals.slice(1),...repayments].some(v=>v!==total)||principal<10000||principal>1000000000||total<principal)return null;
   const u=createEmptyUnderstanding();
   u.segments=turns.map(t=>t.text);
   u.terms={principalPaise:principal,fixedRepaymentPaise:total,rateBps:0,ratePeriod:'none',method:'none'};
-  if(/\b(?:by\s+next\s+week|by\s+(?:the\s+)?end\s+of\s+(?:the|this|next)\s+week)\b/iu.test(text))u.durationHint='end_of_week';
+  // Preserve only an explicit, consistent duration. A calendar deadline still needs clarification.
+  const days=explicitDayEvidence(turns);
+  if(days!==undefined){u.terms.durationMonths=0;u.terms.durationDays=days;}
+  if(/\b(?:by\s+next\s+week|by\s+(?:the\s+)?end\s+of\s+(?:the|this|next)\s+week)\b/iu.test(text)){delete u.terms.durationMonths;delete u.terms.durationDays;u.durationHint='end_of_week';}
   return u;
 }
