@@ -261,7 +261,7 @@ export function tryPlainFixedExchange(turns: DiscussionTurn[]): ConversationUnde
   if(days===undefined && months?.status!=='valid')return null;
   const u=createEmptyUnderstanding();
   u.segments=turns.map(t=>t.text);
-  u.terms={principalPaise:principal,fixedRepaymentPaise:total,rateBps:0,ratePeriod:'none',method:'none',durationMonths:days===undefined?months!.value:0,...(days!==undefined?{durationDays:days}:{})};
+  u.terms={principalPaise:principal,fixedRepaymentPaise:total,rateBps:0,ratePeriod:'none',method:'none',durationMonths:months?.status==='valid'?months.value:0,...(days!==undefined?{durationDays:days}:{})};
   return u;
 }
 
