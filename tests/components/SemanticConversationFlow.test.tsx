@@ -260,11 +260,11 @@ it('keeps spoken-word loan amounts from the latest recording after an explicit s
   expect(speech.prompts.at(-1)).toContain('two thousand rupees lent');
   expect(speech.prompts.at(-1)).toContain('three thousand rupees returned');
   expect(speech.prompts.at(-1)).toContain('no other conditions');
-  fireEvent.click(screen.getByRole('button',{name:'Yes',exact:true}));
+  fireEvent.click(screen.getByRole('button',{name:'Yes'}));
   speech.speak('Jack');speech.speak('Chloe');
   expect(speech.prompts.at(-1)).toContain('How many days');
   speech.speak('seven days');
-  fireEvent.click(screen.getByRole('button',{name:'Yes',exact:true}));
+  fireEvent.click(screen.getByRole('button',{name:'Yes'}));
   expect(screen.getByText('I am Chloe — I agree')).toBeDefined();
   speech.speak('yes');speech.speak('yes');
   await screen.findByText('Your agreement record is sealed');
