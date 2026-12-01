@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { decodeProposal, getInterpreterMode, interpretDiscussion, applyDirectAnswer, retainClarifiedFacts, tryPlainFixedExchange, proposeFixedAmounts, hasForeignCurrency, type DiscussionTurn } from '../../src/engines/conversation/semantic';
+import { decodeProposal, getInterpreterMode, interpretDiscussion, applyDirectAnswer, retainClarifiedFacts, tryPlainFixedExchange, proposeFixedAmounts, proposeUncertainFixedExchange, hasForeignCurrency, type DiscussionTurn } from '../../src/engines/conversation/semantic';
 import { getNextClarificationQuestion } from '../../src/engines/conversation/understanding';
 import { calculateFinance } from '../../src/engines/finance/finance';
 
@@ -247,4 +247,24 @@ describe('Natural sentence boundaries in a fixed loan offer', () => {
   ])('does not fast-path ambiguous or additional terms: %s', text => {
     expect(tryPlainFixedExchange([{text}])).toBeNull();
   });
+});
+
+describe('Uncertain transcript candidates require explicit guided verification',()=>{
+  it('recovers the two amounts and exact duration despite a mistranscribed lending verb',()=>{
+    const text='So I learned you the 2100 you asked for but I would need 3000 back in a week.';
+    const u=proposeUncertainFixedExchange([{text}]);
+    expect(u?.terms).toMatchObject({principalPaise:210000,fixedRepaymentPaise:300000,durationMonths:0,durationDays:7});
+    expect(u?.segments).toEqual([text]);
+    expect(u?.parties).toEqual({});
+    expect(u?.disbursementStatus).toBeUndefined();
+  });
+  it.each([
+    'I give you 2100 but need 3000 back in a week or 3500.',
+    'I give you 2100 but need 3000 back in a week if you work for me.',
+    'I give you 2100 but need 3000 back in a week with collateral.',
+    'I give you 2100 but need 3000 back in a week and a fee.',
+    'I give you 2100 but need 3000 back in a week and 100 extra.',
+    'I give you $2100 but need $3000 back in a week.',
+    'I give you 2100 but need 3000 back by next week.',
+  ])('does not propose ambiguous terms: %s',text=>expect(proposeUncertainFixedExchange([{text}])).toBeNull());
 });

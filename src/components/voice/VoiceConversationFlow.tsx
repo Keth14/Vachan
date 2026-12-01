@@ -27,7 +27,7 @@ import { readRepayment } from '../../engines/conversation/repayment';
 import { generateAgreementId } from '../../engines/trust/id';
 import type { ExportPackage } from '../../engines/trust/schema';
 import { SealedView } from '../agreement/SealedView';
-import { getInterpreterStatus, interpretDiscussion, applyDirectAnswer, retainClarifiedFacts, tryPlainFixedExchange, proposeFixedAmounts, hasForeignCurrency, type DiscussionTurn, type InterpreterMode } from '../../engines/conversation/semantic';
+import { getInterpreterStatus, interpretDiscussion, applyDirectAnswer, retainClarifiedFacts, tryPlainFixedExchange, proposeFixedAmounts, proposeUncertainFixedExchange, hasForeignCurrency, type DiscussionTurn, type InterpreterMode } from '../../engines/conversation/semantic';
 
 export type VoiceStage =
   | 'START'
@@ -593,7 +593,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
   // explicitly starts a simple agreement from spoken answers, not guessed facts
   // from an incompletely understood transcript. Prior transcript is retained.
   const startGuided = (proposal: ConversationUnderstanding | null = null) => {
-    if (currencyPendingRef.current || correctionRef.current || understandingRef.current.semanticIssue) return;
+    if (!proposal || currencyPendingRef.current || correctionRef.current || understandingRef.current.semanticIssue || understandingRef.current.pendingConflict || understandingRef.current.repaymentUnresolved) return;
     analysisRef.current?.abort();
     analysisRef.current=null;
     if(guidedTimerRef.current)clearTimeout(guidedTimerRef.current);
@@ -636,7 +636,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
       }
     }
     if(stageRef.current==='LISTEN' && !guidedDeclinedRef.current && !correctionRef.current){
-      const proposal=proposeFixedAmounts(discussionRef.current);
+      const proposal=proposeFixedAmounts(discussionRef.current) ?? proposeUncertainFixedExchange(discussionRef.current);
       if(proposal){startGuided(proposal);return;}
     }
     voiceCtrlRef.current?.invalidateContext();
@@ -648,7 +648,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
     setIsAnalyzing(true);
     setOfferGuided(false);
     if(guidedTimerRef.current)clearTimeout(guidedTimerRef.current);
-    guidedTimerRef.current=setTimeout(()=>{if(analysisRef.current===controller&&!correctionRef.current&&!understandingRef.current.semanticIssue)setOfferGuided(true);},8000);
+    guidedTimerRef.current=setTimeout(()=>{if(analysisRef.current===controller&&!correctionRef.current&&!understandingRef.current.semanticIssue)setOfferGuided(!!(proposeFixedAmounts(snapshot) ?? proposeUncertainFixedExchange(snapshot)));},8000);
     setAnalysisFailed(false);
     setErrorMsg(null);
     setInterimText('');
@@ -670,7 +670,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
       if (controller.signal.aborted || analysisRef.current !== controller) return;
       analysisRef.current = null;
       if(guidedTimerRef.current)clearTimeout(guidedTimerRef.current);
-      setOfferGuided(!correctionRef.current&&!understandingRef.current.semanticIssue);
+      setOfferGuided(!correctionRef.current&&!understandingRef.current.semanticIssue&&!!(proposeFixedAmounts(snapshot) ?? proposeUncertainFixedExchange(snapshot)));
       setIsAnalyzing(false);
       setAnalysisFailed(true);
       const invalid=err instanceof Error&&err.message==='interpretation_invalid';
@@ -710,6 +710,8 @@ export const VoiceConversationFlow: React.FC<Props> = ({
         // as AI mode. Use the entire transcript, not isolated ASR fragments.
         const previous = understandingRef.current;
         const quick = tryPlainFixedExchange(previous.segments.map(text => ({ text })));
+        const candidate = !quick && !previous.pendingConflict && !previous.semanticIssue && !previous.repaymentUnresolved ? proposeUncertainFixedExchange(previous.segments.map(text => ({ text }))) : null;
+        if(candidate){startGuided(candidate);return;}
         const next = quick ?? previous;
         understandingRef.current = next;
         setUnderstanding(next);
@@ -729,9 +731,11 @@ export const VoiceConversationFlow: React.FC<Props> = ({
       if(intent==='yes'){
         guidedPermissionRef.current=false;
         guidedRef.current=true;
-        const next=guidedProposalRef.current??createEmptyUnderstanding();
+        const candidate=guidedProposalRef.current;
+        if(!candidate){guidedRef.current=false;advanceAfterUnderstanding(understandingRef.current);return;}
+        const next=retainClarifiedFacts(understandingRef.current,candidate);
         guidedProposalRef.current=null;
-        next.segments=discussionRef.current.map(t=>t.text);
+        next.segments=discussionRef.current.length?discussionRef.current.map(t=>t.text):candidate.segments;
         understandingRef.current=next;setUnderstanding(next);
         advanceAfterUnderstanding(next);
       }else if(intent==='no'){
@@ -1139,7 +1143,7 @@ export const VoiceConversationFlow: React.FC<Props> = ({
         {stage === 'START' && !statusReady && <p className="vachan-subtext">{isHi ? 'तैयार हो रहा है…' : 'Getting ready…'}</p>}
         {stage === 'START' && statusReady && <p className="vachan-subtext">{interpreterMode === 'remote' ? (isHi ? 'बातचीत एआई सेवा' : 'Conversation AI · online') : interpreterMode === 'local' ? (isHi ? 'स्थानीय बातचीत एआई' : 'Conversation AI · local model') : (isHi ? 'सीमित बातचीत पहचान' : 'Basic speech mode · limited understanding')}</p>}
         {stage === 'START' && statusReady && recordedSpeech && <p className="vachan-subtext">{isHi ? 'बातचीत की रिकॉर्डिंग से आवाज़ पहचानी जाएगी।' : 'Conversation audio will be transcribed when you finish.'}</p>}
-        {offerGuided && !guidedPermissionRef.current && <button type="button" className="vachan-secondary-btn" onClick={()=>startGuided(proposeFixedAmounts(discussionRef.current))}>{isHi?'छोटे सवालों से जारी रखें':'Continue with short questions'}</button>}
+        {offerGuided && !guidedPermissionRef.current && <button type="button" className="vachan-secondary-btn" onClick={()=>startGuided(proposeFixedAmounts(discussionRef.current) ?? proposeUncertainFixedExchange(discussionRef.current))}>{isHi?'छोटे सवालों से जारी रखें':'Continue with short questions'}</button>}
         {stage==='CLARIFY' && (guidedPermissionRef.current || currencyPendingRef.current || (!correctionRef.current && !understanding.semanticIssue && getNextClarificationQuestion(understanding,language)?.target==='disbursement')) && !isAnalyzing && !analysisFailed && (
           <div className="vachan-secondary-row">
             <button type="button" className="vachan-primary-btn" onClick={()=>handleSpokenSegment(isHi?'हाँ':'yes','typed')}>{isHi?'हाँ':'Yes'}</button>
